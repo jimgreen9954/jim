@@ -3,7 +3,7 @@ type Eth = {
   on?: (event: string, cb: (accounts: string[]) => void) => void;
 };
 
-export type WalletKind = "okx" | "binance" | "scan";
+export type WalletKind = "okx" | "binance" | "scan" | "tape";
 export type DeskChain = 56 | 196;
 
 let openLink: string | null = null;
@@ -70,12 +70,16 @@ export function walletMode(): "jump" | "scan" {
 }
 
 export function remoteWallet(): boolean {
-  if (okxInjected() || binanceInjected()) return false;
+  if (okxInjected() || binanceInjected() || tapeInjected()) return false;
+  if (kind === "tape") return false;
+  if (current && !remote) return false;
   if (mode === "scan" || kind === "binance") return true;
   return kind === "okx" && !okxInjected();
 }
 
 export function inWalletBrowser(): boolean {
+  if (kind === "tape" || tapeInjected() || tapeBrowser()) return true;
+  if (current && !remote && phoneBrowser()) return true;
   if (!phoneBrowser()) return false;
   if (okxInjected() || binanceInjected()) return true;
   return /OKApp|OKEx|BinanceWallet|BNC\//i.test(navigator.userAgent);
@@ -121,14 +125,14 @@ function remember(next: string | null) {
 
 export async function resumeSession(): Promise<void> {
   if (account || dropped) return;
-  const eth = okxInjected() ?? binanceInjected() ?? host().ethereum ?? null;
+  const eth = tapeInjected() ?? okxInjected() ?? binanceInjected() ?? host().ethereum ?? null;
   if (!eth) return;
   try {
     const accounts = await eth.request({ method: "eth_accounts" });
     const next = accountOf(accounts);
     if (!next) return;
     current = eth;
-    kind = eth === binanceInjected() ? "binance" : "okx";
+    kind = eth === binanceInjected() ? "binance" : tapeInjected() || tapeBrowser() ? "tape" : "okx";
     remember(next);
     eth.on?.("accountsChanged", ((rows: unknown) => remember(accountOf(rows))) as (accounts: string[]) => void);
     eth.on?.("chainChanged", ((hex: unknown) => rememberChain(parseChainId(hex))) as (accounts: string[]) => void);
@@ -146,11 +150,18 @@ type Host = Window & {
   okxwallet?: Eth;
   binancew3w?: { ethereum?: Eth; request?: Eth["request"] };
   BinanceChain?: Eth;
+  tapetape?: Eth;
+  tapeWallet?: Eth;
+  dewebWallet?: { isDeWeb?: boolean };
   ethereum?: Eth & {
     isOkxWallet?: boolean;
     isBinance?: boolean;
     isBinanceWallet?: boolean;
-    providers?: Array<Eth & { isBinance?: boolean; isBinanceWallet?: boolean }>;
+    isDeWeb?: boolean;
+    isTapeTape?: boolean;
+    isTapeBrowser?: boolean;
+    isTape?: boolean;
+    providers?: Array<Eth & { isBinance?: boolean; isBinanceWallet?: boolean; isDeWeb?: boolean; isTapeTape?: boolean }>;
   };
 };
 
@@ -208,6 +219,59 @@ export function binanceInjected(): Eth | null {
     return name.includes("binance");
   });
   return found?.provider ?? null;
+}
+
+function tapeFlags(eth: Eth | null | undefined): boolean {
+  if (!eth) return false;
+  const row = eth as Eth & { isDeWeb?: boolean; isTapeTape?: boolean; isTapeBrowser?: boolean; isTape?: boolean };
+  return Boolean(row.isDeWeb || row.isTapeTape || row.isTapeBrowser || row.isTape);
+}
+
+export function tapeBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /TapeTape|DeWEB|TapeBrowser/i.test(navigator.userAgent);
+}
+
+export function tapeInjected(): Eth | null {
+  watchWallets();
+  const w = host();
+  if (w.tapetape?.request) return w.tapetape;
+  if (w.tapeWallet?.request) return w.tapeWallet;
+  if (tapeFlags(w.ethereum)) return w.ethereum ?? null;
+  if (tapeFlags(w.okxwallet)) return w.okxwallet ?? null;
+  const listed = w.ethereum?.providers?.find((row) => tapeFlags(row));
+  if (listed?.request) return listed;
+  if (w.dewebWallet?.isDeWeb && w.ethereum?.request) return w.ethereum;
+  const found = announced.find((row) => {
+    const name = `${row.info?.rdns ?? ""} ${row.info?.name ?? ""}`.toLowerCase();
+    return name.includes("tapetape") || name.includes("deweb") || name.includes("tapebrowser");
+  });
+  if (found?.provider) return found.provider;
+  if (tapeBrowser() && w.ethereum?.request) return w.ethereum;
+  return null;
+}
+
+async function waitTape(): Promise<Eth | null> {
+  const ready = tapeInjected();
+  if (ready) return ready;
+  watchWallets();
+  window.dispatchEvent(new Event("eip6963:requestProvider"));
+  for (let i = 0; i < 10; i += 1) {
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+    const next = tapeInjected();
+    if (next) return next;
+  }
+  return tapeBrowser() ? host().ethereum ?? null : null;
+}
+
+export async function connectTape(): Promise<string> {
+  if (account && current && kind === "tape") return account;
+  const eth = tapeInjected() ?? host().ethereum ?? (await waitTape());
+  if (!eth?.request) throw new Error("tapetape");
+  dropped = false;
+  mode = "jump";
+  kind = "tape";
+  return useInjected(eth);
 }
 
 async function waitBinance(): Promise<Eth | null> {
@@ -642,6 +706,7 @@ export async function connectScan(onUri?: (uri: string) => void, asKind?: Wallet
 }
 
 export async function connectKind(which: WalletKind): Promise<string> {
+  if (which === "tape") return connectTape();
   if (account && current && kind === which) return account;
   if (which === "scan") {
     mode = "scan";
@@ -657,9 +722,10 @@ export async function connectKind(which: WalletKind): Promise<string> {
   }
   const plugged = okxInjected();
   if (plugged) return useInjected(plugged);
-  if (!phoneBrowser()) {
-    const eth = host().ethereum;
-    if (eth) return useInjected(eth);
+  const page = tapeInjected() ?? host().ethereum ?? null;
+  if (page?.request) {
+    if (tapeInjected() || tapeBrowser() || tapeFlags(page)) kind = "tape";
+    return useInjected(page);
   }
   stayOnPage();
   return connectOkxRemote();
@@ -707,8 +773,8 @@ export async function ensureProvider(): Promise<Eth> {
     if (!current) throw new Error("nowallet");
     return current;
   }
-  const plugged = kind === "binance" ? await waitBinance() : okxInjected();
-  const eth = plugged ?? host().ethereum ?? null;
+  const plugged = kind === "binance" ? await waitBinance() : kind === "tape" ? tapeInjected() ?? host().ethereum : okxInjected();
+  const eth = plugged ?? (kind === "tape" ? null : host().ethereum) ?? null;
   if (eth && (kind !== "binance" || plugged)) {
     current = eth;
     return eth;
@@ -718,6 +784,7 @@ export async function ensureProvider(): Promise<Eth> {
     if (!current) throw new Error("nowallet");
     return current;
   }
+  if (kind === "tape") throw new Error("nowallet");
   await connectOkxRemote();
   if (!current) throw new Error("nowallet");
   return current;
@@ -773,6 +840,7 @@ export function currentChain(): number | null {
 export function walletLabel(): string {
   if (kind === "binance") return "币安";
   if (kind === "scan") return "手机钱包";
+  if (kind === "tape") return "TapeTape";
   return "OKX";
 }
 
@@ -796,6 +864,11 @@ export function parseChainId(value: unknown): number | null {
 }
 
 export async function connectBrowser(): Promise<string> {
+  const tape = tapeInjected();
+  if (tape) {
+    kind = "tape";
+    return useInjected(tape);
+  }
   const okx = okxInjected();
   if (okx) {
     kind = "okx";
@@ -808,7 +881,7 @@ export async function connectBrowser(): Promise<string> {
   }
   const eth = host().ethereum;
   if (!eth) throw new Error("nowallet");
-  kind = eth.isBinance ? "binance" : "okx";
+  kind = eth.isBinance ? "binance" : tapeBrowser() || tapeFlags(eth) ? "tape" : "okx";
   return useInjected(eth);
 }
 
@@ -825,7 +898,7 @@ export async function resumeInjected(): Promise<string | null> {
     const accounts = await raw.request({ method: "eth_accounts" });
     const next = accountOf(accounts);
     if (!next) return null;
-    kind = raw === binance || host().ethereum?.isBinance ? "binance" : "okx";
+    kind = raw === binance || host().ethereum?.isBinance ? "binance" : tapeInjected() || tapeBrowser() ? "tape" : "okx";
     current = raw;
     dropped = false;
     remember(next);

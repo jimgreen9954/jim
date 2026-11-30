@@ -3,6 +3,21 @@ import { ensureProvider, remoteWallet } from "@/lib/wallet";
 
 export type SignedCall = { to: Hex; data: Hex; value?: bigint };
 
+const grantAbi = parseAbi(["function approve(address spender, uint256 amount) returns (bool)"]);
+
+const MAX_GRANT = (1n << 256n) - 1n;
+
+/** No allowance yet: one approval popup. A short leftover is not replaced here. The page tells the user to authorize more. */
+export function grantCalls(token: Hex, spender: Hex, have: bigint, need: bigint): SignedCall[] {
+  if (need <= 0n || have >= need) return [];
+  if (have > 0n) throw new Error("more");
+  return [
+    {
+      to: token,
+      data: encodeFunctionData({ abi: grantAbi, functionName: "approve", args: [spender, MAX_GRANT] }),
+    },
+  ];
+}
 const MULTI = "0xcA11bde05977b3631167028862bE2a173976CA11" as Hex;
 const multiAbi = parseAbi([
   "function aggregate3Value((address target, bool allowFailure, uint256 value, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] returnData)",
@@ -150,10 +165,10 @@ async function onChain(eth: Eth, chainId: number) {
 
 function unsupported(err: unknown): boolean {
   const code = typeof err === "object" && err ? Number((err as { code?: number }).code) : NaN;
-  if (code === -32601) return true;
+  if (code === -32601 || code === 4200 || code === -32602) return true;
   const msg = err instanceof Error ? err.message : String(err ?? "");
   if (/timeout|timed out|already known|nonce/i.test(msg)) return false;
-  return /method not found|method not available|does not exist|not supported|unsupported method/i.test(msg);
+  return /method not found|method not available|does not exist|not supported|unsupported|不支持|invalid param/i.test(msg);
 }
 
 async function bundled(eth: Eth, from: string, chainId: number, calls: SignedCall[]): Promise<Hex> {
@@ -176,8 +191,8 @@ async function bundled(eth: Eth, from: string, chainId: number, calls: SignedCal
       break;
     } catch (err) {
       if (rejected(err)) throw err;
-      if (!unsupported(err)) throw new Error("pending");
       sent = undefined;
+      if (!unsupported(err)) throw new Error("no-batch");
     }
   }
   if (sent === undefined) {
@@ -186,6 +201,7 @@ async function bundled(eth: Eth, from: string, chainId: number, calls: SignedCal
   }
   const id = typeof sent === "string" ? sent : (sent as { id?: string } | null)?.id;
   if (!id) throw new Error("pending");
+  writeCap(chainId, true);
   for (let i = 0; i < 20; i++) {
     let row: { status?: number | string; receipts?: { transactionHash?: Hex }[] };
     try {
@@ -234,22 +250,44 @@ export async function sendAsMulticall(from: string, calls: SignedCall[], chainId
   return (await eth.request({ method: "eth_sendTransaction", params: [tx] })) as Hex;
 }
 
-/** Fee and the trade in one confirmation. The wallet must support atomic batches. Multicall is not used, because the router would not see the user. */
-export async function sendUserBatch(from: string, chainId: number, calls: SignedCall[]): Promise<Hex> {
+/** A normal wallet confirmation for each step. Merged confirmations were blocking the trade when the wallet could not finish them. */
+export async function sendUserBatch(from: string, chainId: number, calls: SignedCall[], _strict = false): Promise<Hex> {
   const live = calls.filter((call) => (call.value ?? 0n) > 0n || (call.data && call.data !== "0x"));
   if (live.length === 0) throw new Error("amount");
-  if (remoteWallet() && live.length !== 1) throw new Error("no-batch");
   const eth = await ensureProvider();
   await onChain(eth, chainId);
-  if (live.length === 1) {
-    const call = live[0];
-    return (await eth.request({
+  let last: Hex = "0x";
+  for (let i = 0; i < live.length; i += 1) {
+    const call = live[i];
+    last = (await eth.request({
       method: "eth_sendTransaction",
       params: [deskTx(from, chainId, call.to, call.data || "0x", call.value ?? 0n)],
     })) as Hex;
+    if (i < live.length - 1) await minedHash(chainId, last);
   }
-  if (!(await atomicReady(eth, from, chainId))) throw new Error("no-batch");
-  return bundled(eth, from, chainId, live);
+  return last;
+}
+
+async function minedHash(chainId: number, hash: Hex): Promise<void> {
+  const urls = chainId === 196 ? ["https://rpc.xlayer.tech", "https://xlayerrpc.okx.com"] : ["https://bsc.publicnode.com", "https://bsc-dataseed.binance.org"];
+  for (let i = 0; i < 30; i += 1) {
+    for (const url of urls) {
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getTransactionReceipt", params: [hash] }),
+        });
+        const json = (await res.json()) as { result?: { status?: string } | null };
+        if (json.result?.status === "0x1") return;
+        if (json.result?.status === "0x0") throw new Error("reverted");
+      } catch (err) {
+        if (err instanceof Error && err.message === "reverted") throw err;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error("pending");
 }
 
 /** One confirmation when the wallet can batch. Otherwise the caller sends the steps itself. */

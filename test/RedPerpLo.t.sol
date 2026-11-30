@@ -83,10 +83,9 @@ contract RedPerpLoTest is Test {
 
         vm.prank(TRADER, TRADER);
         first.trade(2, 0);
-        assertEq(first.prizeOf(TRADER), 0.1 ether);
+        assertEq(first.prizeOf(TRADER), 0);
+        assertEq(TRADER.balance, 0.1 ether);
 
-        vm.prank(TRADER, TRADER);
-        first.claim();
         vm.prank(SAFE);
         RedStamp(STAMP).revoke(keccak256(address(first).code));
         vm.prank(TRADER, TRADER);

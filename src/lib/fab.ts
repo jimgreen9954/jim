@@ -11,7 +11,7 @@ import { deskParts } from "@/lib/invite-cut";
 import { quoteBemOkb, quoteOkb } from "@/lib/okb";
 import { sayTradeStep } from "@/lib/trade-step";
 import { connectXLayer, xClient } from "@/lib/xlayer";
-import { ensureProvider } from "@/lib/wallet";
+import { grantCalls, sendUserBatch, type SignedCall } from "@/lib/one-sign";
 
 export const FAB = "0x72f349b1eee7833b26f8c81a8410775a4e231ed2" as Hex;
 export const FAB_BEM = "0x60e62Efa9405d6873C5deaBD4E6CC91c25363952" as Hex;
@@ -115,45 +115,6 @@ function swapCall(
   });
 }
 
-async function send(from: string, to: Hex, data: Hex): Promise<Hex> {
-  const eth = await ensureProvider();
-  return (await eth.request({
-    method: "eth_sendTransaction",
-    params: [{ from, to, data, value: "0x0", chainId: "0xc4" }],
-  })) as Hex;
-}
-
-async function allow(from: string, token: Hex, need: bigint) {
-  const owner = from as Hex;
-  const current = await xClient.readContract({ address: token, abi: erc20, functionName: "allowance", args: [owner, PERMIT2] });
-  if (current < need) {
-    if (current > 0n) {
-      const zero = await send(from, token, encodeFunctionData({ abi: erc20, functionName: "approve", args: [PERMIT2, 0n] }));
-      await xClient.waitForTransactionReceipt({ hash: zero, timeout: 60_000 });
-    }
-    const hash = await send(from, token, encodeFunctionData({ abi: erc20, functionName: "approve", args: [PERMIT2, need] }));
-    await xClient.waitForTransactionReceipt({ hash, timeout: 60_000 });
-  }
-  const row = await xClient.readContract({
-    address: PERMIT2,
-    abi: permitAbi,
-    functionName: "allowance",
-    args: [owner, token, ROUTER],
-  });
-  const now = BigInt(Math.floor(Date.now() / 1000));
-  const cap = need > (1n << 160n) - 1n ? (1n << 160n) - 1n : need;
-  const until = now + 20n * 60n;
-  if (row[0] !== cap || row[1] < now + 60n || row[1] > until + 120n) {
-    const data = encodeFunctionData({
-      abi: permitAbi,
-      functionName: "approve",
-      args: [token, ROUTER, cap, Number(until)],
-    });
-    const hash = await send(from, PERMIT2, data);
-    await xClient.waitForTransactionReceipt({ hash, timeout: 60_000 });
-  }
-}
-
 /** Buy spends BEM and receives FAB. Sell does the reverse. The pool is the deepest FAB pool: Uniswap v4 BEM/FAB 0.9%. */
 export async function quoteFab(side: "buy" | "sell", amountIn: bigint): Promise<bigint> {
   if (amountIn <= 0n) throw new Error("amount");
@@ -190,12 +151,34 @@ export async function swapFab(from: string, side: "buy" | "sell", amount: string
   const min = (quoted * BigInt(10_000 - SLIP)) / 10_000n;
   if (floor != null && min < floor) throw new Error("quote-moved");
   if (min <= 0n) throw new Error("tiny");
-  await allow(from, token, raw);
+  const owner = from as Hex;
+  const calls: SignedCall[] = [];
+  const current = await xClient.readContract({ address: token, abi: erc20, functionName: "allowance", args: [owner, PERMIT2] });
+  calls.push(...grantCalls(token, PERMIT2, current, raw));
+  const row = await xClient.readContract({
+    address: PERMIT2,
+    abi: permitAbi,
+    functionName: "allowance",
+    args: [owner, token, ROUTER],
+  });
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  const cap = raw > (1n << 160n) - 1n ? (1n << 160n) - 1n : raw;
+  if (row[0] < cap || row[1] < now + 60n) {
+    calls.push({
+      to: PERMIT2,
+      data: encodeFunctionData({
+        abi: permitAbi,
+        functionName: "approve",
+        args: [token, ROUTER, cap, Number(now + 3600n)],
+      }),
+    });
+  }
   const fees: { to: Hex; amount: bigint }[] = [];
   if (parts.reward > 0n && parts.referrer) fees.push({ to: parts.referrer, amount: parts.reward });
   if (parts.desk > 0n) fees.push({ to: XLAYER_SAFE, amount: parts.desk });
   sayTradeStep("both");
-  const hash = await send(from, ROUTER, swapCall(side === "buy", swapIn, floor ?? min, fees, token));
+  calls.push({ to: ROUTER, data: swapCall(side === "buy", swapIn, floor ?? min, fees, token) });
+  const hash = await sendUserBatch(from, 196, calls);
   await xClient.waitForTransactionReceipt({ hash, timeout: 90_000 });
   return hash;
 }

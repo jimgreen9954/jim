@@ -125,10 +125,7 @@ export async function deployCardPool(chain: PoolChain): Promise<Hex> {
 async function approve(chain: PoolChain, from: string, token: Hex, spender: Hex, need: bigint) {
   const current = await client(chain).readContract({ address: token, abi: erc20, functionName: "allowance", args: [from as Hex, spender] });
   if (current >= need) return;
-  if (current > 0n) {
-    const cleared = await send(chain, from, token, encodeFunctionData({ abi: erc20, functionName: "approve", args: [spender, 0n] }));
-    await wait(chain, cleared);
-  }
+  if (current > 0n) throw new Error("more");
   const hash = await send(chain, from, token, encodeFunctionData({ abi: erc20, functionName: "approve", args: [spender, need] }));
   await wait(chain, hash);
 }

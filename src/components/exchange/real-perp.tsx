@@ -310,7 +310,6 @@ function DeskLadder({
         type="button"
         onClick={() => {
           if (row.px > 0) onPrice(row.px);
-          if (!mine && row.size > 0) onSize(row.margin);
         }}
         className={`book-row relative grid w-full grid-cols-3 overflow-hidden px-2 text-left font-mono text-[12px] hover:bg-black/5 ${mine ? "bg-[#17875a]/10" : ""}`}
       >
@@ -394,7 +393,7 @@ export function RealPerp({
   );
   const [account, setAccount] = useState(currentAccount());
   const [view, setView] = useState(null);
-  const [margin, setMargin] = useState("1");
+  const [margin, setMargin] = useState("");
   const [lev, setLev] = useState(3);
   const [mode, setMode] = useState("easy");
   const [hot, setHot] = useState(false);
@@ -402,6 +401,8 @@ export function RealPerp({
   const [levText, setLevText] = useState("3");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
+  const [posNote, setPosNote] = useState("");
+  const [armClose, setArmClose] = useState("");
   const [bad, setBad] = useState(false);
   const [hash, setHash] = useState(null);
   const [guardOn, setGuardOn] = useState(null);
@@ -444,9 +445,7 @@ export function RealPerp({
     "bal" | "pos" | "ord" | "twap" | "chase" | "fill" | "fund" | "hist"
   >("pos");
   const [bookTab, setBookTab] = useState<"book" | "tape">("book");
-  const [fills, setFills] = useState<{ t: number; kind: string; hash: string }[]>(() =>
-    readFills(),
-  );
+  const [fills, setFills] = useState<DeskFill[]>(() => readFills());
   const [stops, setStops] = useState<
     { id: bigint; user: string; long: boolean; margin: bigint; lev: number; trigger: bigint }[]
   >([]);
@@ -909,17 +908,35 @@ export function RealPerp({
     if (message === "nowallet") setNote(c.walletNo);
     else if (message === "usdt")
       setNote(lang === "zh" ? `${chain === "xlayer" ? "USDT0" : "USDT"} 不够` : `Not enough ${chain === "xlayer" ? "USDT0" : "USDT"}`);
-    else if (message === "clear")
+    else if (message === "allow")
       setNote(
         lang === "zh"
-          ? "旧的无限授权先取消了。再点一次，只授这一笔保证金。"
-          : "The old unlimited approval is cleared. Tap again to approve only this margin.",
+          ? "这一笔授权没能和开仓合成一次确认。再点一次。用 OKX 就是一次确认，只授这一笔保证金。"
+          : "That approval could not be combined with the open. Tap again. OKX confirms both at once, and only for this margin.",
+      );
+    else if (message === "keep" || message === "more")
+      setNote(
+        lang === "zh"
+          ? "授权额度不够。请到「授权」里再授更多，然后再回来下单。"
+          : "The allowance is not enough. Authorize more on Allowances, then place the order again.",
       );
     else if (message === "next")
       setNote(
         lang === "zh"
           ? "只授了这一笔保证金。再点一次开仓，这一次才是仓位。"
           : "Only this margin is approved. Tap open again. That signature is the position.",
+      );
+    else if (message === "catchup")
+      setNote(
+        lang === "zh"
+          ? "标记还没跟上现价，做多做空都开不了。刚才这一笔只更新了价格，没有开仓。等 30 秒再点一次。"
+          : "The mark has not caught the spot, so neither side can open. That signature only updated the price. Wait 30 seconds and tap again.",
+      );
+    else if (message === "lev")
+      setNote(
+        lang === "zh"
+          ? "这个杠杆超过这本合约现在的额度。保险金不够这么大的名义。把倍数降下来，或少开一点。"
+          : "That leverage is above what this book can open. Insurance does not cover that notional. Lower it, or open less.",
       );
     else if (message === "revert")
       setNote(
@@ -951,7 +968,11 @@ export function RealPerp({
           : "This book takes no new positions. Close and cancel still work.",
       );
     else if (message === "drift")
-      setNote(lang === "zh" ? "挂单价已偏离，请重新挂。" : "The posted price has moved away. Post it again.");
+      setNote(
+        lang === "zh"
+          ? "这张对手单离开标记超过 1%，合约吃不了。这一下没有再挂新单。等标记走近后再点。"
+          : "That order is more than 1% from the mark, so the contract will not take it. Nothing new was posted. Wait until the mark is closer.",
+      );
     else if (message === "gap")
       setNote(
         lang === "zh"
@@ -1029,7 +1050,7 @@ export function RealPerp({
       );
     else if (message === "taken") setNote(c.rebateTaken);
     else if (message === "have") setNote(c.rebateHave);
-    else setNote(readPrefs().verboseErrors && message ? message : c.walletReject);
+    else setNote(lang === "zh" ? "没有发出去。请再点一次。" : "Nothing was sent. Tap again.");
     setBad(true);
   };
   const run = async (task, kind) => {
@@ -1086,9 +1107,21 @@ export function RealPerp({
       const from = account ?? (chain === "xlayer" ? await connectXLayer() : await connectBsc());
       setAccount(from);
       const result = await job(from);
-      if (typeof result === "string" && result.length === 66) {
+        if (typeof result === "string" && result.length === 66) {
         setHash(result);
-        setFills(pushFill(kind || "tx", result));
+        const closing = kind === "close" || kind === "close-all" || kind === "close-row" || kind === "close-now";
+        const px = markN > 0 ? markN : Number(limit) || 0;
+        const qty = closing ? posSize : px > 0 ? (Number(margin) * (Number(lev) || 1)) / px : 0;
+        const side = closing ? (view?.long ? "cover-long" : "cover-short") : intent === "short" ? "short" : "long";
+        setFills(
+          pushFill({
+            kind: kind || "open",
+            hash: result,
+            coin: base,
+            side: kind === "cancel" || kind === "poke" ? "" : side,
+            size: kind === "cancel" || kind === "poke" ? 0 : qty,
+          }),
+        );
         announceFill(lang === "zh" ? "合约回执" : "Perp receipt", result.slice(0, 10));
         if (kind !== "cancel" && kind !== "poke")
           markDeskFill(
@@ -1100,6 +1133,8 @@ export function RealPerp({
           );
       }
         setNote(null);
+        if (kind === "close" || kind === "close-all" || kind === "close-row" || kind === "close-now")
+          setPosNote(lang === "zh" ? "平仓已提交。" : "Close submitted.");
         if (kind === "poke") {
           setNote(
             lang === "zh"
@@ -1126,7 +1161,7 @@ export function RealPerp({
                   deal.long.toLowerCase() === who || deal.short.toLowerCase() === who,
               );
               if (kind === "cancel") setDock("ord");
-              else if (kind === "close" || kind === "close-all") setDock(hasDeal ? "pos" : "bal");
+              else if (kind === "close" || kind === "close-all" || kind === "close-now") setDock(hasDeal ? "pos" : "bal");
               else if (kind !== "poke") setDock(hasDeal && !hasQuote ? "pos" : "ord");
             })
             .catch(() => undefined);
@@ -1143,6 +1178,8 @@ export function RealPerp({
         );
         setBad(true);
       } else fail(err);
+      if (kind === "close" || kind === "close-all" || kind === "close-row" || kind === "close-now")
+        setPosNote(lang === "zh" ? "平仓没有发出。再点一次平仓。" : "The close was not sent. Tap Close again.");
     } finally {
       setBusy(false);
     }
@@ -1221,9 +1258,12 @@ export function RealPerp({
     Math.abs(settle - poolPx) / poolPx > 0.03;
   const ownMark =
     coin === "btc" || coin === "eth" || coin === "zec" || coin === "up" || coin === "tape" || coin === "fab" || chain === "xlayer";
+  const bookMark =
+    settle > 0 &&
+    (coin === "up" || coin === "tape" || coin === "fab" || (coin === "bem" && chain === "bsc"));
   const markN = alt
     ? coinPx || lastClose
-    : (coin === "up" || coin === "tape" || coin === "fab") && settle > 0
+    : bookMark
       ? settle
       : markFar
         ? poolPx
@@ -1457,41 +1497,59 @@ export function RealPerp({
   const usdtShort = Boolean(bal) && opensMargin && needLock > freeN + 0.009;
   const walletUsdt = bal ? freeN.toFixed(2) : "—";
   const shortLine = lang === "zh" ? `${chain === "xlayer" ? "USDT0" : "USDT"} 不够` : `Not enough ${chain === "xlayer" ? "USDT0" : "USDT"}`;
-  const needMark =
-    coin === "up" || coin === "tape" || coin === "fab" ? guardOn === false : markFar;
+  const needMark = (coin === "up" || coin === "tape" || coin === "fab") && guardOn === false;
   const place = (side) => {
     setIntent(side);
     if (busy) return;
-    if (needMark) {
-      run((from) => pokeBook(from, perp), "poke");
-      return;
-    }
-    if (alt) return;
-    if (feeBlocked) {
-      setBad(true);
-      setNote(lang === "zh" ? "开仓停了。" : "Opening is stopped.");
-      return;
-    }
-    if (!levOk || !marginOk || !priceOk) {
-      setBad(true);
-      setNote(lang === "zh" ? "先看价格和保证金。" : "Check the price and margin.");
-      return;
-    }
-    if (usdtShort) {
-      setBad(true);
-      setNote(shortLine);
-      return;
-    }
-    if (planned.net === "reject") {
+    const go = () => {
+      const typedOpen = Number(margin);
+    if (!reduceOnly && planned.net !== "close" && orderStyle !== "trail" && !(typedOpen >= 1)) {
       setBad(true);
       setNote(
         lang === "zh"
-          ? "数量要盖住反向仓，或改回手动。"
-          : "Cover the opposite side, or switch to manual.",
+          ? "先填写保证金。开多少就是多少，不会默认做多 1 美金，也不会弹窗。"
+          : "Enter the margin first. The order uses that amount. It does not default to a 1 USD long, and no window opens.",
       );
       return;
     }
-    setCard(side);
+      if (feeBlocked) {
+        setBad(true);
+        setNote(lang === "zh" ? "开仓停了。" : "Opening is stopped.");
+        return;
+      }
+      if (!levOk || !marginOk || !priceOk) {
+        setBad(true);
+        setNote(lang === "zh" ? "先看价格和保证金。" : "Check the price and margin.");
+        return;
+      }
+      if (usdtShort) {
+        setBad(true);
+        setNote(shortLine);
+        return;
+      }
+      if (planned.net === "reject") {
+        setBad(true);
+        setNote(
+          lang === "zh"
+            ? "数量要盖住反向仓，或改回手动。"
+            : "Cover the opposite side, or switch to manual.",
+        );
+        return;
+      }
+      setCard(side);
+    };
+    if (needMark && (coin === "up" || coin === "tape" || coin === "fab")) {
+      void markGuard(coin).then((on) => {
+        setGuardOn(on);
+        if (on === false) {
+          run((from) => pokeBook(from, perp), "poke");
+          return;
+        }
+        go();
+      });
+      return;
+    }
+    go();
   };
   return /* @__PURE__ */ jsxs("div", {
     children: [
@@ -1815,8 +1873,11 @@ export function RealPerp({
                     bookTab === "tape"
                       ? jsx("div", {
                           className: "book-scroll max-h-[28rem] overflow-auto",
-                          children: fills.length
-                            ? fills.slice(0, 30).map((row) =>
+                          children: fills.filter((row) => !row.coin || row.coin.toUpperCase() === base.toUpperCase()).length
+                            ? fills
+                                .filter((row) => !row.coin || row.coin.toUpperCase() === base.toUpperCase())
+                                .slice(0, 30)
+                                .map((row) =>
                                 jsxs(
                                   "p",
                                   {
@@ -1824,7 +1885,7 @@ export function RealPerp({
                                     children: [
                                       jsx("span", {
                                         className: "text-ink/80",
-                                        children: row.kind,
+                                        children: fillSide(row, lang === "zh", base),
                                       }),
                                       jsx("span", {
                                         className: "text-ink/45",
@@ -1862,21 +1923,32 @@ export function RealPerp({
                       },
                       onTake: (book, quote) => {
                         const px = quote.price > 0n ? Number(formatUnits(quote.price, 18)) : 0;
-                        const markRef = markN > 0 ? markN : settle;
-                        if (markRef > 0 && Math.abs(px - markRef) / markRef > 0.01) {
+                        const markRef = settle > 0 ? settle : markN;
+                        if (markRef > 0 && px > 0 && Math.abs(px - markRef) / markRef > 0.01) {
                           setBad(true);
-                          setNote(lang === "zh" ? "挂单价已偏离，请重新挂。" : "The posted price has moved away. Post it again.");
+                          setNote(
+                            lang === "zh"
+                              ? `这张单在 ${px.toFixed(4)}，离开标记超过 1%。合约不让吃。`
+                              : `That order is at ${px.toFixed(4)}, more than 1% from the mark. The contract will not take it.`,
+                          );
                           return;
                         }
+                        const quoteMargin = Number(formatUnits(quote.margin, dec));
+                        const whole = freeN > 0 ? Math.min(quoteMargin, freeN) : quoteMargin;
+                        const typed = Number(margin);
+                        const use = margin === "1" ? whole : Math.min(typed > 0 ? typed : whole, whole);
+                        if (!(use >= 1)) {
+                          setBad(true);
+                          setNote(
+                            lang === "zh"
+                              ? "吃这张单至少要 1 USDT。钱包里的保证金不够。"
+                              : "Taking this order needs at least 1 USDT. The wallet does not have enough margin.",
+                          );
+                          return;
+                        }
+                        const useLev = lev >= 1 ? lev : quote.lev;
                         run((from) =>
-                          takePerp(
-                            from,
-                            book,
-                            quote.id,
-                            formatUnits(quote.margin, dec),
-                            quote.lev,
-                            quote.price > 0n,
-                          ),
+                          takePerp(from, book, quote.id, use.toFixed(2), useLev, quote.price > 0n),
                         );
                       },
                       onCancel: (book, quote) =>
@@ -3007,18 +3079,59 @@ export function RealPerp({
                                   <button
                                     type="button"
                                     className={`min-h-11 w-full text-sm ${intent === "short" ? "hl-sell" : "hl-buy"}`}
-                                    disabled={
-                                      busy ||
-                                      (!needMark &&
-                                        (feeBlocked ||
-                                          !levOk ||
-                                          !marginOk ||
-                                          !priceOk ||
-                                          (!alt && !view?.priced && !(markN > 0))))
-                                    }
+                                    disabled={busy || (!needMark && (feeBlocked || !marginOk || !priceOk || (!alt && !view?.priced && !(markN > 0))))}
                                     onClick={() => {
-                                      if (needMark) {
-                                        run((from) => pokeBook(from, perp), "poke");
+                                      const typedOpen = Number(margin);
+                                      if (!needMark && !reduceOnly && planned.net !== "close" && orderStyle !== "trail" && !(typedOpen >= 1)) {
+                                        setBad(true);
+                                        setNote(
+                                          lang === "zh"
+                                            ? "先填写保证金。开多少就是多少，不会默认做多 1 美金。"
+                                            : "Enter the margin first. The order uses that amount. It does not default to a 1 USD long.",
+                                        );
+                                        return;
+                                      }
+                                      if (needMark && (coin === "up" || coin === "tape" || coin === "fab")) {
+                                        void markGuard(coin).then((on) => {
+                                          setGuardOn(on);
+                                          if (on === false) {
+                                            run((from) => pokeBook(from, perp), "poke");
+                                            return;
+                                          }
+                                          if (!(Number(margin) >= 1)) {
+                                            setBad(true);
+                                            setNote(
+                                              lang === "zh"
+                                                ? "价格可以开了。先填写保证金，开多少就是多少。"
+                                                : "The price can open. Enter the margin. The order uses that amount.",
+                                            );
+                                            return;
+                                          }
+                                          if (!levOk) {
+                                            setBad(true);
+                                            setNote(
+                                              lang === "zh"
+                                                ? `这个杠杆超过这本现在能开的额度，最多 ${levMax} 倍。把倍数降下来再点。`
+                                                : `That leverage is above this book. The most it can open is ${levMax}×. Lower it, then tap again.`,
+                                            );
+                                            return;
+                                          }
+                                          if (usdtShort) {
+                                            setBad(true);
+                                            setNote(shortLine);
+                                            return;
+                                          }
+                                          setCard(intent);
+                                        });
+                                        return;
+                                      }
+                                      if (!levOk) {
+                                        setBad(true);
+                                        setNote(
+                                          lang === "zh"
+                                            ? `这个杠杆超过这本现在能开的额度，最多 ${levMax} 倍。把倍数降下来再点。`
+                                            : `That leverage is above this book. The most it can open is ${levMax}×. Lower it, then tap again.`,
+                                        );
                                         return;
                                       }
                                       if (planned.net === "reject") {
@@ -3078,7 +3191,7 @@ export function RealPerp({
                                         title: lang === "zh" ? "签名前看一眼" : "Before you sign",
                                         yes: lang === "zh" ? "确认并签名" : "Confirm and sign",
                                         no: lang === "zh" ? "取消" : "Cancel",
-                                        auto: !prefs.orderConfirm,
+                                        auto: true,
                                         warn: modeWarn,
                                         onNo: () => setCard(null),
                                         onYes: () => {
@@ -3273,39 +3386,68 @@ export function RealPerp({
                                                       ? quote
                                                       : pick;
                                                 }, null);
-                                                const limitPx = Number(limit);
+                                                const liveMark =
+                                                  fresh && fresh.mark > 0n
+                                                    ? Number(formatUnits(fresh.mark, 18))
+                                                    : markN;
                                                 const want =
-                                                  orderStyle === "limit" && limitPx > 0 ? limitPx : markN;
-                                                if (best && want > 0 && orderStyle !== "post") {
+                                                  orderStyle === "limit" && Number(limit) > 0
+                                                    ? Number(limit)
+                                                    : liveMark > 0
+                                                      ? liveMark
+                                                      : 0;
+                                                if (best && orderStyle !== "post") {
                                                   const awayPx = Number(formatUnits(best.price, 18));
                                                   const crosses =
-                                                    orderStyle === "limit"
-                                                      ? long
-                                                        ? want + 1e-8 >= awayPx
-                                                        : want <= awayPx + 1e-8
-                                                      : withinSlip(
-                                                          awayPx,
-                                                          [want, markN, settle].filter((n) => n > 0),
-                                                          100,
-                                                        );
-                                                  if (crosses && awayPx > 0)
+                                                    orderStyle !== "limit" ||
+                                                    (awayPx > 0 &&
+                                                      (long ? want + 1e-8 >= awayPx : want <= awayPx + 1e-8));
+                                                  if (crosses && awayPx > 0) {
+                                                    const typed = Number(sendMargin);
+                                                    const quoteMargin = Number(formatUnits(best.margin, dec));
+                                                    if (!(typed >= 1)) throw new Error("amount");
+                                                    const use = Math.min(typed, quoteMargin > 0 ? quoteMargin : typed);
                                                     return takePerp(
                                                       from,
                                                       perp,
                                                       best.id,
-                                                      sendMargin,
+                                                      use.toFixed(2),
                                                       sendLev,
                                                       true,
                                                     );
+                                                  }
                                                 }
-                                                return openPerp(
+                                                const sendPx =
+                                                  orderStyle === "limit" || orderStyle === "post"
+                                                    ? px
+                                                    : liveMark > 0
+                                                      ? liveMark.toFixed(8)
+                                                      : px;
+                                                if (
+                                                  (orderStyle === "limit" || orderStyle === "post") &&
+                                                  liveMark > 0 &&
+                                                  Number(sendPx) > 0 &&
+                                                  Math.abs(Number(sendPx) - liveMark) / liveMark > 0.01
+                                                )
+                                                  throw new Error("drift");
+                                                const posted = await openPerp(
                                                   from,
                                                   perp,
                                                   long,
                                                   sendMargin,
                                                   sendLev,
-                                                  px,
+                                                  sendPx,
                                                 );
+                                                setTimeout(
+                                                  () =>
+                                                    setNote(
+                                                      lang === "zh"
+                                                        ? "单已经挂上。对手价离开标记超过 1% 时不会马上成交，仓位要等有人来吃。"
+                                                        : "The order is on the book. It does not fill while the other side is more than 1% from the mark.",
+                                                    ),
+                                                  0,
+                                                );
+                                                return posted;
                                               })();
                                             if (guard !== "off") {
                                               const entry = Number(limit) || markN;
@@ -3543,7 +3685,9 @@ export function RealPerp({
               </div>
               <div className="min-h-14 overflow-x-auto px-2 py-2 text-xs">
                 {dock === "pos" ? (
-                  shownDeals.length ? (
+                  <>
+                  {posNote ? <p className="mb-2 text-sm text-ink">{posNote}</p> : null}
+                  {shownDeals.length ? (
                     <div className="flex flex-col gap-2">
                       {shownDeals.map((deal) => {
                         const mineLong = deal.long.toLowerCase() === me;
@@ -3597,9 +3741,26 @@ export function RealPerp({
                               type="button"
                               className="mt-2 h-8 border border-sell px-3 text-sell"
                               disabled={busy}
-                              onClick={() => run((from) => closePerp(from, perp, deal.id), "close")}
+                              onClick={() => {
+                                const id = deal.id.toString();
+                                if (armClose !== id) {
+                                  setArmClose(id);
+                                  setPosNote(lang === "zh" ? "再点一次这个平仓，才会打开钱包。" : "Tap Close on this position again to open the wallet.");
+                                  window.setTimeout(() => setArmClose((cur) => (cur === id ? "" : cur)), 5000);
+                                  return;
+                                }
+                                setArmClose("");
+                                setPosNote(lang === "zh" ? "正在打开钱包，请确认平仓。" : "Opening the wallet. Confirm the close.");
+                                void run((from) => closePerp(from, perp, deal.id), "close-now");
+                              }}
                             >
-                              {lang === "zh" ? "平仓" : "Close"}
+                              {armClose === deal.id.toString()
+                                ? lang === "zh"
+                                  ? "再点一次"
+                                  : "Tap again"
+                                : lang === "zh"
+                                  ? "平仓"
+                                  : "Close"}
                             </button>
                           </div>
                         );
@@ -3615,7 +3776,8 @@ export function RealPerp({
                           ? "尚无开放仓位"
                           : "No open position"}
                     </p>
-                  )
+                  )}
+                  </>
                 ) : null}
                 {dock === "bal" ? (
                   <p className="font-mono text-ink/70">
@@ -3770,9 +3932,12 @@ export function RealPerp({
                   <p className="text-ink/45">{lang === "zh" ? "还没有追价" : "No chase"}</p>
                 ) : null}
                 {dock === "fill" ? (
-                  fills.length ? (
+                  fills.filter((row) => !row.coin || row.coin.toUpperCase() === base.toUpperCase()).length ? (
                     <div className="flex flex-col gap-1 font-mono">
-                      {fills.slice(0, 8).map((row) => (
+                      {fills
+                        .filter((row) => !row.coin || row.coin.toUpperCase() === base.toUpperCase())
+                        .slice(0, 12)
+                        .map((row) => (
                         <a
                           key={row.hash}
                           className="underline"
@@ -3780,7 +3945,7 @@ export function RealPerp({
                           target="_blank"
                           rel="noreferrer"
                         >
-                          {new Date(row.t).toLocaleTimeString()} · {row.kind}
+                          {new Date(row.t).toLocaleTimeString()} · {fillSide(row, lang === "zh", base)}
                         </a>
                       ))}
                     </div>
@@ -3799,7 +3964,7 @@ export function RealPerp({
                           target="_blank"
                           rel="noreferrer"
                         >
-                          {new Date(row.t).toLocaleString()} · {row.kind}
+                          {new Date(row.t).toLocaleString()} · {fillSide(row, lang === "zh", base)}
                         </a>
                       ))}
                     </div>
@@ -3907,27 +4072,50 @@ function fundClock(zh: boolean): string {
     : `Next ${hh}h ${String(mm).padStart(2, "0")}m`;
 }
 
-function readFills(): { t: number; kind: string; hash: string }[] {
+function readFills(): DeskFill[] {
   if (typeof window === "undefined") return [];
   try {
-    const rows = JSON.parse(window.localStorage.getItem("tapeliquid-fills-v1") ?? "[]") as {
-      t: number;
-      kind: string;
-      hash: string;
-    }[];
-    return Array.isArray(rows) ? rows.slice(0, 20) : [];
+    const rows = JSON.parse(window.localStorage.getItem("tapeliquid-fills-v1") ?? "[]") as DeskFill[];
+    return Array.isArray(rows) ? rows.slice(0, 30) : [];
   } catch {
     return [];
   }
 }
 
-function pushFill(kind: string, hash: string) {
-  const next = [
-    { t: Date.now(), kind, hash },
-    ...readFills().filter((row) => row.hash !== hash),
-  ].slice(0, 20);
+function pushFill(row: Omit<DeskFill, "t">) {
+  const next = [{ t: Date.now(), ...row }, ...readFills().filter((item) => item.hash !== row.hash)].slice(0, 30);
   window.localStorage.setItem("tapeliquid-fills-v1", JSON.stringify(next));
   return next;
+}
+
+type DeskFill = {
+  t: number;
+  kind: string;
+  hash: string;
+  coin?: string;
+  side?: string;
+  size?: number;
+};
+
+function fillQty(n: number): string {
+  if (!(n > 0)) return "";
+  const digits = n >= 1 ? 4 : 6;
+  return n.toFixed(digits).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+function fillSide(row: DeskFill, zh: boolean, coin: string): string {
+  const qty = row.size && row.size > 0 ? fillQty(row.size) : "";
+  const name = row.coin || coin;
+  if (qty && row.side === "long") return zh ? `做多 ${qty} ${name}` : `Long ${qty} ${name}`;
+  if (qty && row.side === "short") return zh ? `做空 ${qty} ${name}` : `Short ${qty} ${name}`;
+  if (qty && row.side === "cover-long") return zh ? `平多 ${qty} ${name}` : `Close long ${qty} ${name}`;
+  if (qty && row.side === "cover-short") return zh ? `平空 ${qty} ${name}` : `Close short ${qty} ${name}`;
+  if (qty && row.side === "flat") return zh ? `平仓 ${qty} ${name}` : `Close ${qty} ${name}`;
+  if (qty && (row.side === "buy" || row.side === "sell"))
+    return zh
+      ? `${row.side === "sell" ? "卖出" : "买入"} ${qty} ${name}`
+      : `${row.side === "sell" ? "Sell" : "Buy"} ${qty} ${name}`;
+  return row.kind;
 }
 
 function chasePx(long: boolean, mark: number, quotes: { long: boolean; price: bigint }[]): string {

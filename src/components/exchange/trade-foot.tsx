@@ -2,19 +2,63 @@ import { useEffect, useState } from "react";
 
 const KEY = "tapeliquid-trade-log";
 
-export type FillRow = { t: number; text: string; href?: string };
+export type FillRow = {
+  t: number;
+  text: string;
+  href?: string;
+  coin?: string;
+  market?: "spot" | "perp";
+  side?: "buy" | "sell" | "long" | "short" | "flat";
+  size?: number;
+};
 
-export function rememberFill(text: string, href?: string) {
+export function rememberFill(
+  text: string,
+  href?: string,
+  meta?: Pick<FillRow, "coin" | "market" | "side" | "size">,
+) {
   if (typeof window === "undefined" || !text.trim()) return;
   try {
     const prev = JSON.parse(localStorage.getItem(KEY) || "[]") as FillRow[];
     const rows = Array.isArray(prev) ? prev : [];
-    const next = [{ t: Date.now(), text: text.slice(0, 160), href }, ...rows].slice(0, 40);
+    const next = [{ t: Date.now(), text: text.slice(0, 160), href, ...meta }, ...rows].slice(0, 40);
     localStorage.setItem(KEY, JSON.stringify(next));
     window.dispatchEvent(new Event("tape-fills"));
   } catch {
     /* a full store does not block the trade */
   }
+}
+
+function coinQty(n: number): string {
+  if (!(n > 0)) return "";
+  if (n >= 1000) return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const digits = n >= 1 ? 4 : 6;
+  return n.toFixed(digits).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+export function fillWords(row: FillRow, zh: boolean): string {
+  const qty = row.size && row.size > 0 ? coinQty(row.size) : "";
+  const coin = row.coin || "";
+  if (row.market === "perp" && qty && coin) {
+    const verb =
+      row.side === "short"
+        ? zh
+          ? "做空"
+          : "Short"
+        : row.side === "flat"
+          ? zh
+            ? "平仓"
+            : "Close"
+          : zh
+            ? "做多"
+            : "Long";
+    return `${verb} ${qty} ${coin}`;
+  }
+  if (row.market === "spot" && qty && coin) {
+    const verb = row.side === "sell" ? (zh ? "卖出" : "Sell") : zh ? "买入" : "Buy";
+    return `${verb} ${qty} ${coin}`;
+  }
+  return row.text;
 }
 
 export function TradeQuota({ zh, buy, sell }: { zh: boolean; buy: string; sell: string }) {
@@ -36,14 +80,22 @@ export function TradeQuota({ zh, buy, sell }: { zh: boolean; buy: string; sell: 
   );
 }
 
-export function TradeLog({ zh }: { zh: boolean }) {
+export function TradeLog({ zh, coin, market }: { zh: boolean; coin?: string; market?: "spot" | "perp" }) {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<FillRow[]>([]);
   useEffect(() => {
     const read = () => {
       try {
         const parsed = JSON.parse(localStorage.getItem(KEY) || "[]") as FillRow[];
-        setRows(Array.isArray(parsed) ? parsed : []);
+        const all = Array.isArray(parsed) ? parsed : [];
+        const want = coin?.toUpperCase();
+        setRows(
+          all.filter((row) => {
+            if (market && row.market && row.market !== market) return false;
+            if (!want || !row.coin) return !want;
+            return row.coin.toUpperCase() === want;
+          }),
+        );
       } catch {
         setRows([]);
       }
@@ -55,7 +107,7 @@ export function TradeLog({ zh }: { zh: boolean }) {
       window.removeEventListener("tape-fills", read);
       window.removeEventListener("storage", read);
     };
-  }, []);
+  }, [coin, market]);
   return (
     <div className="desk-extra mt-2 border border-gold/40">
       <button
@@ -81,10 +133,10 @@ export function TradeLog({ zh }: { zh: boolean }) {
                     target="_blank"
                     rel="noreferrer"
                   >
-                    {row.text}
+                    {fillWords(row, zh)}
                   </a>
                 ) : (
-                  <span className="min-w-0 truncate">{row.text}</span>
+                  <span className="min-w-0 truncate">{fillWords(row, zh)}</span>
                 )}
               </p>
             ))

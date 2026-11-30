@@ -513,7 +513,19 @@ export function SpotDesk({
   const fail = (err: unknown) => {
     const code = (err as { code?: number }).code;
     const message = err instanceof Error ? err.message : "";
-    if (message === "nowallet") setNote(c.walletNo);
+    if (message === "allow")
+      setNote(
+        lang === "zh"
+          ? "这一笔授权没能和成交合成一次确认。再点一次。用 OKX 就是一次确认，只授这一笔。"
+          : "That approval could not be combined with the trade. Tap again. OKX confirms both at once, and only for this amount.",
+      );
+    else if (message === "keep" || message === "more")
+      setNote(
+        lang === "zh"
+          ? "授权额度不够。请到「授权」里再授更多，然后再回来成交。"
+          : "The allowance is not enough. Authorize more on Allowances, then trade again.",
+      );
+    else if (message === "nowallet") setNote(c.walletNo);
     else if (message === "fee-open")
       setNote(
         lang === "zh"
@@ -645,6 +657,10 @@ export function SpotDesk({
     try {
       const tx = await place(side, amount, unit, min, pair);
       setHash(tx);
+      const coinQty =
+        side === "sell"
+          ? Number(amount)
+          : Number(String(out || "").replace(/,/g, ""));
       rememberFill(
         lang === "zh"
           ? side === "buy"
@@ -654,6 +670,12 @@ export function SpotDesk({
             ? `Pay ${amount} ${payUnit}, buy${out ? ` ${out}` : ""} ${base}`
             : `Sell ${amount} ${base}, receive${out ? ` ${out}` : ""} ${recvUnit}`,
         pair === "okb" || pair === "bemokb" || pair === "fab" ? okbTxUrl(tx) : txUrl(tx),
+        {
+          coin: base,
+          market: "spot",
+          side,
+          size: Number.isFinite(coinQty) && coinQty > 0 ? coinQty : undefined,
+        },
       );
       setNote(null);
     } catch (err) {
@@ -1007,6 +1029,9 @@ export function SpotDesk({
           writeSpotRest(left);
           setRests(left);
           setHash(tx);
+          const paid = Number(hit.amount);
+          const coinQty =
+            hit.side === "sell" ? paid : hit.limit > 0 && hit.unit !== "bnb" ? paid / hit.limit : 0;
           rememberFill(
             lang === "zh"
               ? hit.side === "buy"
@@ -1016,6 +1041,12 @@ export function SpotDesk({
                 ? `Pay ${hit.amount} ${hit.unit === "bnb" ? "BNB" : hit.pair === "okb" ? "USDT0" : "USDT"}, buy ${base}`
                 : `Sell ${hit.amount} ${base}, receive ${hit.unit === "bnb" ? "BNB" : hit.pair === "okb" ? "USDT0" : "USDT"}`,
             hit.pair === "okb" || hit.pair === "bemokb" || hit.pair === "fab" ? okbTxUrl(tx) : txUrl(tx),
+            {
+              coin: base,
+              market: "spot",
+              side: hit.side,
+              size: Number.isFinite(coinQty) && coinQty > 0 ? coinQty : undefined,
+            },
           );
           setNote(null);
         })
@@ -1506,7 +1537,7 @@ export function SpotDesk({
                     </button>
                   </p>
                 ))}
-                <TradeLog zh={lang === "zh"} />
+                <TradeLog zh={lang === "zh"} coin={base} market="spot" />
                 {hash ? (
                   <a
                     className="mt-2 block text-xs underline"

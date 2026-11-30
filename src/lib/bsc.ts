@@ -12,7 +12,7 @@ import {
 import { deskParts, type DeskParts } from "@/lib/invite-cut";
 import { sayTradeStep } from "@/lib/trade-step";
 import { sendFeeAndSwap } from "@/lib/fee-pack";
-import { rejected, sendUserBatch, type SignedCall } from "@/lib/one-sign";
+import { rejected, sendUserBatch, grantCalls, type SignedCall } from "@/lib/one-sign";
 import {
   quoteUpPoolBuy,
   quoteUpPoolSell,
@@ -461,29 +461,22 @@ async function send(from: string, to: Hex, data: Hex, value = 0n): Promise<Hex> 
 }
 
 async function approveIfNeeded(from: string, token: Hex, need: bigint, spender: Hex = BSC.router): Promise<void> {
-  const allowance = await client.readContract({
+  void from;
+  void token;
+  void need;
+  void spender;
+}
+
+async function sendGranted(from: string, token: Hex, spender: Hex, need: bigint, to: Hex, data: Hex, value = 0n): Promise<Hex> {
+  const have = await client.readContract({
     address: token,
     abi: erc20,
     functionName: "allowance",
     args: [from as Hex, spender],
   });
-  if (allowance === need) return;
-  const exact = encodeFunctionData({
-    abi: erc20,
-    functionName: "approve",
-    args: [spender, need],
-  });
-  const zero = encodeFunctionData({ abi: erc20, functionName: "approve", args: [spender, 0n] });
-  if (allowance > 0n) {
-    try {
-      await waitOk(await send(from, token, exact));
-      return;
-    } catch (err) {
-      if (!(err instanceof Error) || err.message !== "reverted") throw err;
-      await waitOk(await send(from, token, zero));
-    }
-  }
-  await waitOk(await send(from, token, exact));
+  const grants = grantCalls(token, spender, have, need);
+  if (!grants.length) return send(from, to, data, value);
+  return sendUserBatch(from, BSC.chainId, [...grants, { to, data, value }]);
 }
 
 function feeTransferCalls(parts: DeskParts, token: Hex | null): SignedCall[] {
@@ -521,23 +514,7 @@ async function finishTogether(
     forget(feeKey);
     return resumed;
   }
-  const calls = feeTransferCalls(parts, token);
-  if (!calls.length) return null;
-  calls.push({ to: swapTo, data, value });
-  sayTradeStep("both");
-  try {
-    const hash = await sendUserBatch(from, BSC.chainId, calls);
-    remember(swapKey, hash);
-    await waitOk(hash);
-    forget(swapKey);
-    forget(feeKey);
-    return hash;
-  } catch (err) {
-    if (rejected(err) || err instanceof TxPending) throw err;
-    const message = err instanceof Error ? err.message : "";
-    if (message === "pending" || message === "chain") throw err;
-    return null;
-  }
+  return null;
 }
 
 async function fillThenFee(
@@ -556,8 +533,22 @@ async function fillThenFee(
     return resumed;
   }
   if (token && to.toLowerCase() === UP_POOL.toLowerCase()) {
+    const have = await client.readContract({
+      address: token,
+      abi: erc20,
+      functionName: "allowance",
+      args: [from as Hex, to],
+    });
+    const grants = grantCalls(token, to, have, parts.swapIn);
+    if (grants.length) await sendUserBatch(from, BSC.chainId, grants);
     const hash = await finishSwap(from, data, false, swapKey, feeKey, to, value);
-    if (parts.desk > 0n || parts.reward > 0n) await payDeskToken(from, token, parts, feeKey, false);
+    if (parts.desk > 0n || parts.reward > 0n) {
+      try {
+        await payDeskToken(from, token, parts, feeKey, false);
+      } catch {
+        /* the fill is already on chain */
+      }
+    }
     return hash;
   }
   const hash = await sendFeeAndSwap({
@@ -1040,7 +1031,7 @@ export async function swapBemBnb(from: string, side: "buy" | "sell", amount: str
     functionName: "multicall",
     args: [deadline, [swapData, encodeFunctionData({ abi: bnbRouterAbi, functionName: "unwrapWETH9", args: [minOut, owner] })]],
   });
-  return send(from, BSC.router, data);
+  return sendGranted(from, BSC.bem, BSC.router, amountIn, BSC.router, data);
 }
 
 export async function swapBemBnbSpot(from: string, side: "buy" | "sell", amount: string): Promise<Hex> {
@@ -1158,7 +1149,15 @@ async function sellDepositedUp(from: string, parts: DeskParts, swapKey: string, 
     forget(feeKey);
     return resumed;
   }
-  const calls = feeTransferCalls(parts, BSC.up);
+  const have = await client.readContract({
+    address: BSC.up,
+    abi: erc20,
+    functionName: "allowance",
+    args: [owner, UP_POOL],
+  });
+  const calls: SignedCall[] = [];
+  if (credited < parts.swapIn) calls.push(...grantCalls(BSC.up, UP_POOL, have, parts.swapIn));
+  calls.push(...feeTransferCalls(parts, BSC.up));
   if (credited < parts.swapIn) calls.push({ to: UP_POOL, data: depositData });
   calls.push({ to: UP_POOL, data: sellData });
   sayTradeStep("both");
@@ -1209,8 +1208,7 @@ export async function swapUpBnbSpot(from: string, side: "buy" | "sell", amount: 
     const minOut = (quoted.net * 9900n) / 10_000n;
     const minBem = (quoted.bemIn * 9900n) / 10_000n;
     if (minOut <= 0n || minBem <= 0n) throw new Error("tiny");
-    await approveIfNeeded(from, BSC.usdt, spend, UP_POOL);
-    return send(from, UP_POOL, upUsdtBuyData(spend, minOut, minBem));
+    return sendGranted(from, BSC.usdt, UP_POOL, spend, UP_POOL, upUsdtBuyData(spend, minOut, minBem));
   }
   const amountIn = units(amount, 18);
   if (amountIn <= 0n) throw new Error("amount");
@@ -1228,7 +1226,6 @@ export async function swapUpBnbSpot(from: string, side: "buy" | "sell", amount: 
   const bnbOut = await quoteExact(BSC.bem, BSC.wbnb, bemGot, 10000);
   const minBnb = (bnbOut * 9900n) / 10_000n;
   if (minBnb <= 0n) throw new Error("tiny");
-  await approveIfNeeded(from, BSC.bem, bemGot);
   const swap = encodeFunctionData({
     abi: routerAbi,
     functionName: "exactInputSingle",
@@ -1236,7 +1233,7 @@ export async function swapUpBnbSpot(from: string, side: "buy" | "sell", amount: 
   });
   const unwrap = encodeFunctionData({ abi: routerAbi, functionName: "unwrapWETH9", args: [minBnb, owner] });
   const packed = encodeFunctionData({ abi: routerAbi, functionName: "multicall", args: [[swap, unwrap]] });
-  return send(from, BSC.router, packed);
+  return sendGranted(from, BSC.bem, BSC.router, bemGot, BSC.router, packed);
 }
 
 export async function swapUpBemSpot(from: string, side: "buy" | "sell", amount: string): Promise<Hex> {
@@ -1292,7 +1289,6 @@ export async function swapUpUsdtSpot(from: string, side: "buy" | "sell", amount:
   if (bemGot <= 0n) throw new Error("slip");
   const usdtMin = ((await quoteExact(BSC.bem, BSC.usdt, bemGot, BSC.fee)) * 9900n) / 10_000n;
   if (usdtMin <= 0n) throw new Error("tiny");
-  await approveIfNeeded(from, BSC.bem, bemGot);
   const toUsdt = encodeFunctionData({
     abi: routerAbi,
     functionName: "exactInputSingle",
@@ -1307,5 +1303,5 @@ export async function swapUpUsdtSpot(from: string, side: "buy" | "sell", amount:
       sqrtPriceLimitX96: 0n,
     }],
   });
-  return send(from, BSC.router, toUsdt);
+  return sendGranted(from, BSC.bem, BSC.router, bemGot, BSC.router, toUsdt);
 }

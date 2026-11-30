@@ -2,6 +2,7 @@ import { createPublicClient, encodeFunctionData, formatUnits, http, parseAbi, pa
 import { FEE_TO, TxPending, XLAYER } from "@/lib/chain-marks";
 import { deskParts } from "@/lib/invite-cut";
 import { ensureProvider } from "@/lib/wallet";
+import { grantCalls, sendUserBatch } from "@/lib/one-sign";
 import { rememberOpenPrint } from "@/lib/tape-open-candles";
 
 export const OPEN_POOL = "0x58eaD5b41Cfd3627791D439402dd65571c286484" as const;
@@ -117,13 +118,6 @@ export function poolText(amount: bigint, decimals: number): string {
   return trimmed ? `${whole}.${trimmed}` : whole;
 }
 
-function walletRejected(err: unknown): boolean {
-  const code = typeof err === "object" && err ? Number((err as { code?: number }).code) : NaN;
-  if (code === 4001) return true;
-  const message = err instanceof Error ? err.message : String(err ?? "");
-  return /reject|denied|cancel/i.test(message);
-}
-
 async function allow(from: string, token: Hex, spender: Hex, need: bigint) {
   const allowance = await client.readContract({
     address: token,
@@ -131,20 +125,7 @@ async function allow(from: string, token: Hex, spender: Hex, need: bigint) {
     functionName: "allowance",
     args: [from as Hex, spender],
   });
-  if (allowance === need) return;
-  const exact = encodeFunctionData({ abi: erc20, functionName: "approve", args: [spender, need] });
-  const zero = encodeFunctionData({ abi: erc20, functionName: "approve", args: [spender, 0n] });
-  if (allowance > 0n) {
-    try {
-      await wait(await send(from, token, exact));
-      return;
-    } catch (err) {
-      if (walletRejected(err) || err instanceof TxPending) throw err;
-      if (!(err instanceof Error) || err.message !== "reverted") throw err;
-      await wait(await send(from, token, zero));
-    }
-  }
-  await wait(await send(from, token, exact));
+  return grantCalls(token, spender, allowance, need);
 }
 
 export async function swapPool(
@@ -163,18 +144,27 @@ export async function swapPool(
   if (out <= 0n) throw new Error("empty");
   const minOut = out * 99n / 100n;
   const token = tapeIn ? TAPE : quote === 0 ? BEM : null;
-  if (token) await allow(from, token, OPEN_POOL, amountIn);
   const value = quote === 1 && !tapeIn ? amountIn : 0n;
   if (value > 0n) {
     const okb = await client.getBalance({ address: from as Hex });
     if (okb <= value) throw new Error("gas");
   }
-  const hash = await send(
-    from,
-    OPEN_POOL,
-    encodeFunctionData({ abi: poolAbi, functionName: "swap", args: [quote, tapeIn, amountIn, minOut] }),
-    value,
-  );
+  const data = encodeFunctionData({ abi: poolAbi, functionName: "swap", args: [quote, tapeIn, amountIn, minOut] });
+  let hash: Hex;
+  if (token) {
+    const have = await client.readContract({
+      address: token,
+      abi: erc20,
+      functionName: "allowance",
+      args: [from as Hex, OPEN_POOL],
+    });
+    const grants = grantCalls(token, OPEN_POOL, have, amountIn);
+    hash = grants.length
+      ? await sendUserBatch(from, 196, [...grants, { to: OPEN_POOL, data, value }])
+      : await send(from, OPEN_POOL, data, value);
+  } else {
+    hash = await send(from, OPEN_POOL, data, value);
+  }
   if (hold) return hash;
   await wait(hash);
   rememberOpenPrint({
@@ -205,15 +195,15 @@ export async function buyOkbWithUsdt0(from: string, usdtIn: bigint): Promise<big
   const minOut = (out * 99n) / 100n;
   const deadline = BigInt(Math.floor(Date.now() / 1000) + 60 * 20);
   const before = await client.getBalance({ address: from as Hex });
-  const hash = await send(
-    from,
-    ROUTER,
-    encodeFunctionData({
-      abi: v2,
-      functionName: "swapExactTokensForETH",
-      args: [parts.swapIn, minOut, [USDT, WOKB], from as Hex, deadline],
-    }),
-  );
+  const data = encodeFunctionData({
+    abi: v2,
+    functionName: "swapExactTokensForETH",
+    args: [parts.swapIn, minOut, [USDT, WOKB], from as Hex, deadline],
+  });
+  const grants = await allow(from, USDT, ROUTER, parts.swapIn);
+  const hash = grants.length
+    ? await sendUserBatch(from, 196, [...grants, { to: ROUTER, data }])
+    : await send(from, ROUTER, data);
   writeHop(BUY_HOP, { from, hash, before: before.toString() });
   await wait(hash);
   const after = await client.getBalance({ address: from as Hex });
@@ -304,16 +294,6 @@ export async function buyTapeWithUsdt0(from: string, usdtIn: bigint, okbIn: bigi
   }
   const parts = await deskParts("xlayer", from, usdtIn);
   if (parts.swapIn <= 0n) throw new Error("amount");
-  const allowance = await client.readContract({
-    address: USDT,
-    abi: erc20,
-    functionName: "allowance",
-    args: [from as Hex, ROUTER],
-  });
-  if (allowance !== parts.swapIn) {
-    await allow(from, USDT, ROUTER, parts.swapIn);
-    throw new Error("next");
-  }
   const got = await buyOkbWithUsdt0(from, usdtIn);
   if (got <= 10n ** 14n) throw new Error("leg");
   writeHop(BUY_HOP, { from, okb: got.toString() });

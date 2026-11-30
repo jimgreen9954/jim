@@ -179,27 +179,9 @@ async function resumeX(key: string): Promise<Hex | null> {
   }
 }
 
-async function approveUsdt(from: string, need: bigint) {
-  const allowance = await xClient.readContract({
-    address: OKB.usdt,
-    abi: erc20,
-    functionName: "allowance",
-    args: [from as Hex, OKB.router],
-  });
-  if (allowance === need) return;
-  const exact = encodeFunctionData({ abi: erc20, functionName: "approve", args: [OKB.router, need] });
-  if (allowance > 0n) {
-    try {
-      await waitOkX(await send(from, OKB.usdt, exact));
-      return;
-    } catch (err) {
-      if (!(err instanceof Error) || err.message !== "reverted") throw err;
-      await waitOkX(
-        await send(from, OKB.usdt, encodeFunctionData({ abi: erc20, functionName: "approve", args: [OKB.router, 0n] })),
-      );
-    }
-  }
-  await waitOkX(await send(from, OKB.usdt, exact));
+async function approveUsdt(_from: string, _need: bigint) {
+  void _from;
+  void _need;
 }
 
 export async function quoteOkb(side: "buy" | "sell", amountIn: bigint): Promise<bigint> {
@@ -432,7 +414,6 @@ export async function swapBemOkb(from: string, side: "buy" | "sell", amount: str
   if (amountIn <= 0n) throw new Error("amount");
   const parts = await deskParts("xlayer", from, amountIn);
   if (parts.swapIn <= 0n) throw new Error("amount");
-  const allowance = await xClient.readContract({ address: X_BEM, abi: erc20, functionName: "allowance", args: [owner, V3_ROUTER] });
   const minOut = ((await quoteBemOkb("sell", parts.swapIn)) * 9900n) / 10_000n;
   if (minOut <= 0n) throw new Error("tiny");
   const swapData = encodeFunctionData({
@@ -445,22 +426,6 @@ export async function swapBemOkb(from: string, side: "buy" | "sell", amount: str
     functionName: "multicall",
     args: [deadline, [swapData, encodeFunctionData({ abi: v3Router, functionName: "unwrapWETH9", args: [minOut, owner] })]],
   });
-  if (allowance !== parts.swapIn) {
-    const exact = encodeFunctionData({ abi: erc20, functionName: "approve", args: [V3_ROUTER, parts.swapIn] });
-    if (allowance > 0n) {
-      try {
-        await waitOkX(await send(from, X_BEM, exact));
-      } catch (err) {
-        if (!(err instanceof Error) || err.message !== "reverted") throw err;
-        await waitOkX(
-          await send(from, X_BEM, encodeFunctionData({ abi: erc20, functionName: "approve", args: [V3_ROUTER, 0n] })),
-        );
-        await waitOkX(await send(from, X_BEM, exact));
-      }
-    } else {
-      await waitOkX(await send(from, X_BEM, exact));
-    }
-  }
   const who = from.toLowerCase();
   const hash = await sendFeeAndSwap({
     from,

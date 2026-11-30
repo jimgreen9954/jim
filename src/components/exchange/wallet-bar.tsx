@@ -5,6 +5,7 @@ import { jumpChain } from "@/components/exchange/desk-home";
 import { currentDesk, type Desk } from "@/lib/perp";
 import {
   connectKind,
+  connectTape,
   connectScan,
   currentAccount,
   dismissWalletPrompt,
@@ -139,6 +140,14 @@ export function ConnectButton({ compact = false }: { compact?: boolean } = {}) {
       );
       return;
     }
+    if (err instanceof Error && err.message === "tapetape") {
+      setNote(
+        zh
+          ? "没有找到 TapeTape 钱包。用 TapeTape 打开这个页面，再点 TapeTape。"
+          : "TapeTape wallet was not found. Open this page in TapeTape, then tap TapeTape.",
+      );
+      return;
+    }
     if (err instanceof Error && err.message === "binanceapp") {
       setNote(
         zh
@@ -207,6 +216,17 @@ export function ConnectButton({ compact = false }: { compact?: boolean } = {}) {
                     type="button"
                     disabled={busy}
                     className="mb-2 h-11 w-full bg-ink text-sm text-paper disabled:opacity-40"
+                    onClick={() => {
+                      setOpen(false);
+                      run(() => connectTape());
+                    }}
+                  >
+                    TapeTape
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="mb-2 h-11 w-full border border-gold text-sm disabled:opacity-40"
                     onClick={() => {
                       setOpen(false);
                       if (!inWalletBrowser()) setAsk("okx");
@@ -380,6 +400,14 @@ export function ConnectButton({ compact = false }: { compact?: boolean } = {}) {
               type="button"
               disabled={busy}
               className="mb-2 h-10 w-full bg-ink text-sm text-paper disabled:opacity-40"
+              onClick={() => run(() => connectTape())}
+            >
+              TapeTape
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              className="mb-2 h-10 w-full border border-gold text-sm disabled:opacity-40"
               onClick={() => run(() => connectKind("okx"))}
             >
               {zh ? "浏览器钱包" : "Browser wallet"}

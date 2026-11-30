@@ -1,7 +1,7 @@
 import { createPublicClient, encodeFunctionData, encodePacked, http, keccak256, parseAbi, type Hex } from "viem";
 import { TxPending } from "@/lib/chain-marks";
 import type { DeskParts } from "@/lib/invite-cut";
-import { rejected, sendAsMulticall, sendUserBatch, type SignedCall } from "@/lib/one-sign";
+import { rejected, grantCalls, type SignedCall } from "@/lib/one-sign";
 import { sayTradeStep } from "@/lib/trade-step";
 import { parseFeeLock, mayStartFee, type FeeLockRow } from "@/lib/open-fee-lock";
 import { ensureProvider, armChain, remoteWallet, switchDeskChain } from "@/lib/wallet";
@@ -93,12 +93,7 @@ async function feeCalls(chainId: 56 | 196, from: string, id: Hex, token: Hex | n
       functionName: "allowance",
       args: [from as Hex, once],
     });
-    if (allowance !== need) {
-      if (allowance > 0n) {
-        calls.push({ to: token, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [once, 0n] }) });
-      }
-      calls.push({ to: token, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [once, need] }) });
-    }
+    if (allowance < need) calls.push(...grantCalls(token, once, allowance, need));
   }
   calls.push({
     to: once,
@@ -129,52 +124,48 @@ export type FeeSwap = {
   mark?: string;
 };
 
-/** Batch the fee and the fill when the wallet can. Otherwise the fill is signed first, and only after that fill succeeds is the fee asked. A rejected fill does not take the fee. A fill that is already on chain is not sent again. Paying the missing fee is a separate call. */
+/** The fill is one normal wallet confirmation. The 0.20% is asked only after that fill is on chain. */
 export async function sendFeeAndSwap(args: FeeSwap): Promise<Hex> {
   const { from, chainId, token, safe, parts, swapTo, data, value } = args;
-  const mark = keccak256(
-    encodePacked(["uint256", "address", "address", "uint256", "bytes"], [BigInt(chainId), from as Hex, swapTo, value, data]),
-  );
-  const calls = await feeCalls(chainId, from, mark, token, safe, parts);
-  await blockIfOpen(args, calls);
-  const swap: SignedCall = { to: swapTo, data, value };
-  const together = [...calls, swap];
-  if (!remoteWallet()) {
-    try {
-      sayTradeStep(calls.length ? "both" : "fill");
-      return await sendUserBatch(from, chainId, together);
-    } catch (err) {
-      if (rejected(err) || err instanceof TxPending || err instanceof FeeOpen) throw err;
-      const message = err instanceof Error ? err.message : "";
-      if (message !== "no-batch") throw err;
-    }
-    if (!token) {
-      try {
-        sayTradeStep(calls.length ? "both" : "fill");
-        return await sendAsMulticall(from, together, chainId);
-      } catch (err) {
-        if (rejected(err) || err instanceof TxPending || err instanceof FeeOpen) throw err;
-        const message = err instanceof Error ? err.message : "";
-        if (message !== "no-batch") throw err;
-      }
-      if (args.lock === false) throw new Error("no-batch");
+  let routerGrants: SignedCall[] = [];
+  if (token && args.pull > 0n && args.spender) {
+    const have = await pub(chainId).readContract({
+      address: token,
+      abi: erc20,
+      functionName: "allowance",
+      args: [from as Hex, args.spender],
+    });
+    routerGrants = grantCalls(token, args.spender, have, args.pull);
+  }
+  await blockIfOpen(args, []);
+  if (routerGrants.length) {
+    for (const call of routerGrants) {
+      const grantHash = await sendTx(from, chainId, call.to, call.data, call.value ?? 0n);
+      const granted = await settle(chainId, grantHash);
+      if (granted === "wait") throw new TxPending(grantHash);
+      if (granted === "bad") throw new Error("reverted");
     }
   }
-  if (calls.length > 0 && !storageReady()) throw new Error("no-store");
   sayTradeStep("fill");
   const hash = await sendTx(from, chainId, swapTo, data, value);
-  const owed = await feeCalls(chainId, from, hash, token, safe, parts);
-  const saved: OpenFill = { hash, from, chainId, calls: pack(owed), paid: [] };
-  if (owed.length > 0) writeStore(feeKey(chainId, from), saved);
   const filled = await settle(chainId, hash);
   if (filled === "wait") throw new TxPending(hash);
-  if (filled === "bad") {
-    clearStore(feeKey(chainId, from));
-    throw new Error("reverted");
+  if (filled === "bad") throw new Error("reverted");
+  let owed: SignedCall[] = [];
+  try {
+    owed = await feeCalls(chainId, from, hash, token, safe, parts);
+  } catch {
+    owed = [];
   }
   if (owed.length === 0) return hash;
-  await payFees(from, chainId, saved, false);
-  clearStore(feeKey(chainId, from));
+  const saved: OpenFill = { hash, from, chainId, calls: pack(owed), paid: [] };
+  writeStore(feeKey(chainId, from), saved);
+  try {
+    await payFees(from, chainId, saved, false);
+    clearStore(feeKey(chainId, from));
+  } catch {
+    /* the fill is already on chain */
+  }
   return hash;
 }
 
@@ -400,13 +391,35 @@ async function blockIfOpen(args: FeeSwap, calls: SignedCall[]) {
     }
   }
   if (!open) return;
-  const state = await settle(args.chainId, open.hash);
-  if (state === "wait") throw new TxPending(open.hash);
-  if (state === "bad") {
-    clearStore(key);
-    return;
+  try {
+    const status = await quickStatus(args.chainId, open.hash);
+    if (status === "bad") clearStore(key);
+  } catch {
+    /* a stuck fee record must not stop the next trade */
   }
-  throw new FeeOpen(open.hash, args.chainId);
+}
+
+async function quickStatus(chainId: number, hash: Hex): Promise<"ok" | "bad" | "wait"> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3000);
+  try {
+    for (const url of RPC[chainId] ?? []) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getTransactionReceipt", params: [hash] }),
+        signal: ctrl.signal,
+      });
+      const json = (await res.json()) as { result?: { status?: string } | null };
+      if (json.result?.status === "0x1") return "ok";
+      if (json.result?.status === "0x0") return "bad";
+    }
+  } catch {
+    return "wait";
+  } finally {
+    clearTimeout(timer);
+  }
+  return "wait";
 }
 
 async function settle(chainId: number, hash: Hex): Promise<"ok" | "bad" | "wait"> {

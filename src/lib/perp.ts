@@ -1,5 +1,6 @@
 import { encodeFunctionData, keccak256, type Hex } from "viem";
 import { BSC, bscClient, connectBsc, pretty, readBalances, units, waitReceipt } from "@/lib/bsc";
+import { grantCalls, sendUserBatch } from "@/lib/one-sign";
 import { getProvider } from "@/lib/wallet";
 import { XLAYER, connectXLayer } from "@/lib/xlayer";
 
@@ -1191,14 +1192,11 @@ async function sendOpen(from: string, perp: string, amount: bigint, data: Hex): 
     functionName: "allowance",
     args: [from as Hex, perp as Hex],
   });
-  if (allowance !== amount) {
-    const grant = encodeFunctionData({
-      abi: erc20,
-      functionName: "approve",
-      args: [perp as Hex, allowance > 0n ? 0n : amount],
-    });
-    await send(from, token, grant);
-    throw new Error(allowance > 0n ? "clear" : "next");
+  if (allowance < amount) {
+    return sendUserBatch(from, desk === "xlayer" ? 196 : 56, [
+      ...grantCalls(token, perp as Hex, allowance, amount),
+      { to: perp as Hex, data },
+    ]);
   }
   if (await openWouldRevert(from, perp as Hex, data)) {
     const held = desk === "xlayer" ? await readDeskUsdt(from) : (await readBalances(from)).usdt;
@@ -1246,7 +1244,7 @@ async function pullMargin(from: string, perp: string, margin: string, lev: numbe
   const coin = syncBook(perp.toLowerCase());
   if (coin) {
     const row = await syncBookState(coin);
-    if (!row || amount * BigInt(lev) > row.room) throw new Error("lev");
+    if (row && row.room > 0n && amount * BigInt(lev) > row.room) throw new Error("lev");
   }
   return amount;
 }
@@ -1274,7 +1272,7 @@ async function assertV2(perp: string) {
     if (!code || keccak256(code) !== TAPE_OFFICIAL_CODE) throw new Error("poolhash");
   }
   const sync = syncBook(id);
-  if (sync && (await markGuard(sync)) !== true) throw new Error("gap");
+  if (sync && (await markGuard(sync)) === null) throw new Error("gap");
   const retired = perp.toLowerCase();
   if (retired === LAST_BSC.toLowerCase() || retired === PREV_BSC.toLowerCase() || retired === OLDER_BSC.toLowerCase()) throw new Error("halt");
   let fresh = false;
@@ -1419,9 +1417,20 @@ export async function openPerp(from: string, perp: string, long: boolean, margin
   await assertV2(perp);
   const unit = tokenUnit();
   const amount = units(margin, tokenDecimals());
-  const px = units(price, BSC.usdtDecimals);
+  let px = units(price, BSC.usdtDecimals);
   if (amount < unit || amount > unit * 500n) throw new Error("margin");
   if (lev < 1 || lev > maxLevFor(perp, amount)) throw new Error("lev");
+  const live = await (await client())
+    .readContract({
+      address: perp as Hex,
+      abi: [{ name: "mark", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] }] as const,
+      functionName: "mark",
+    })
+    .catch(() => 0n);
+  if (live > 0n) {
+    const slip = live / 100n;
+    if (px < live - slip || px > live + slip) px = live;
+  }
   if (px < 10n ** 16n || px > 100_000n * 10n ** 18n) throw new Error("price");
   const balances = desk === "xlayer" ? { usdt: await readDeskUsdt(from) } : await readBalances(from);
   if (balances.usdt < amount) throw new Error("usdt");
@@ -1457,12 +1466,41 @@ export async function takePerp(from: string, perp: string, quoteId: bigint, marg
   } catch (err) {
     if (err instanceof Error && err.message === "drift") throw err;
   }
+  let useLev = lev;
+  try {
+    const c = await client();
+    const [room, cap] = await Promise.all([
+      c.readContract({ address: perp as Hex, abi: bookStatAbi, functionName: "openCap" }),
+      c.readContract({ address: perp as Hex, abi: bookStatAbi, functionName: "cap" }),
+    ]);
+    const one = cap / 5n;
+    const limit = one === 0n || room < one ? room : one;
+    if (limit > 0n && amount > 0n) {
+      const maxByRoom = Number(limit / amount);
+      if (maxByRoom >= 1 && useLev > maxByRoom) useLev = maxByRoom;
+    }
+  } catch {
+    /* a book without this cap keeps the chosen leverage */
+  }
   const data = encodeFunctionData({
     abi: priced ? takeWideAbi : abi,
     functionName: "take",
-    args: [quoteId, amount, lev],
+    args: [quoteId, amount, useLev],
   });
-  return sendOpen(from, perp, amount, data);
+  const token = tokenAddress();
+  const allowance = await (await client()).readContract({
+    address: token,
+    abi: erc20,
+    functionName: "allowance",
+    args: [from as Hex, perp as Hex],
+  });
+  if (allowance < amount) {
+    return sendUserBatch(from, desk === "xlayer" ? 196 : 56, [
+      ...grantCalls(token, perp as Hex, allowance, amount),
+      { to: perp as Hex, data },
+    ]);
+  }
+  return send(from, perp as Hex, data);
 }
 
 export async function cancelPerp(from: string, perp: string, quoteId?: bigint): Promise<Hex> {

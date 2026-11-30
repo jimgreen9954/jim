@@ -576,6 +576,12 @@ export function PoolSpot({
       );
     else if (message === "nowallet" || message === "binanceapp")
       setNote(zh ? "先连接钱包。现货只走 X Layer。" : "Connect a wallet. Spot is on X Layer.");
+    else if (message === "allow")
+      setNote(
+        zh
+          ? "这一笔授权没能和成交合成一次确认。再点一次。用 OKX 就是一次确认，只授这一笔。"
+          : "That approval could not be combined with the trade. Tap again. OKX confirms both at once, and only for this amount.",
+      );
     else if (message === "next")
       setNote(zh ? "授权好了。再点一次买入，下一笔才换成 OKB。" : "Approved. Tap buy again. The next signature turns it into OKB.");
     else if (message === "leg")

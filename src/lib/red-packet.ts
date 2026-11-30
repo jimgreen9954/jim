@@ -30,7 +30,7 @@ import { RED_STAMP_BYTECODE } from "@/lib/red-stamp-artifact";
 import { STOCKS } from "@/lib/stocks";
 import { TAPE_BEM, TAPE_TOKEN, TAPE_USDT } from "@/lib/tape-pool";
 import { OPEN_POOL } from "@/lib/tape-open-swap";
-import { BSC_REBATE, FAB_COIN_BOOK, KNOWN_XPERP, TAPE_COIN_BOOK, UP_COIN_BOOK, currentDesk, openPerp, readPerp, selectDesk, takePerp } from "@/lib/perp";
+import { BSC_REBATE, FAB_COIN_BOOK, KNOWN_XPERP, TAPE_COIN_BOOK, UP_COIN_BOOK } from "@/lib/perp";
 import { connectXLayer } from "@/lib/xlayer";
 import { ensureProvider, parseChainId, switchDeskChain } from "@/lib/wallet";
 
@@ -947,11 +947,8 @@ async function readLive(chain: GiftChain, account: string | null, pool: Hex, lan
 async function approve(chain: GiftChain, from: string, token: Hex, need: bigint, lane: GiftLane) {
   const pool = packetOf(chain, lane);
   const current = await client(chain).readContract({ address: token, abi: erc20, functionName: "allowance", args: [from as Hex, pool] });
-  if (current === need) return;
-  if (current > 0n) {
-    const cleared = await send(chain, from, token, encodeFunctionData({ abi: erc20, functionName: "approve", args: [pool, 0n] }));
-    await wait(chain, cleared);
-  }
+  if (current >= need) return;
+  if (current > 0n) throw new Error("more");
   const hash = await send(chain, from, token, encodeFunctionData({ abi: erc20, functionName: "approve", args: [pool, need] }));
   await wait(chain, hash);
 }
@@ -1037,11 +1034,8 @@ export async function buyPreview(chain: GiftChain, hi: bigint, amountIn: bigint)
 
 async function approveSpend(chain: GiftChain, from: string, token: Hex, spender: Hex, amount: bigint) {
   const allowance = await client(chain).readContract({ address: token, abi: erc20, functionName: "allowance", args: [from as Hex, spender] });
-  if (allowance === amount) return;
-  if (allowance > 0n) {
-    const cleared = await send(chain, from, token, encodeFunctionData({ abi: erc20, functionName: "approve", args: [spender, 0n] }));
-    await wait(chain, cleared);
-  }
+  if (allowance >= amount) return;
+  if (allowance > 0n) throw new Error("more");
   const hash = await send(chain, from, token, encodeFunctionData({ abi: erc20, functionName: "approve", args: [spender, amount] }));
   await wait(chain, hash);
 }
@@ -1253,12 +1247,13 @@ const perpDealAbi = parseAbi([
   "function deals(uint256) view returns (address long, address short, uint96 marginL, uint96 marginS, uint128 base, uint128 entry, bool open, uint16 levL, uint16 levS)",
 ]);
 
-async function scanPerpDeal(chain: GiftChain, book: Hex, from: string, gate: number, need: bigint, cursor: bigint): Promise<bigint | "side" | "margin" | null> {
+async function scanPerpDeal(chain: GiftChain, book: Hex, from: string, gate: number, need: bigint, cursor: bigint): Promise<bigint | "side" | "margin" | "closed" | null> {
   const live = client(chain);
   const next = await live.readContract({ address: book, abi: perpDealAbi, functionName: "nextDeal" });
   if (next === 0n || next < cursor) return null;
   let wrongSide = false;
   let shortMargin = false;
+  let closed = false;
   let end = next;
   for (let hop = 0; hop < 4 && end >= cursor && end > 0n; hop++) {
     const start = end - 49n > cursor ? end - 49n : cursor;
@@ -1274,10 +1269,30 @@ async function scanPerpDeal(chain: GiftChain, book: Hex, from: string, gate: num
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       if (row.status !== "success") continue;
-      const [long, short, marginL, marginS] = row.result;
+      const raw = row.result as {
+        long?: string;
+        short?: string;
+        marginL?: bigint;
+        marginS?: bigint;
+        open?: boolean;
+        0?: string;
+        1?: string;
+        2?: bigint;
+        3?: bigint;
+        6?: boolean;
+      };
+      const long = raw.long ?? raw[0] ?? "";
+      const short = raw.short ?? raw[1] ?? "";
+      const marginL = raw.marginL ?? raw[2] ?? 0n;
+      const marginS = raw.marginS ?? raw[3] ?? 0n;
+      const open = Boolean(raw.open ?? raw[6]);
       const mineLong = long.toLowerCase() === from.toLowerCase();
       const mineShort = short.toLowerCase() === from.toLowerCase();
       if (!mineLong && !mineShort) continue;
+      if (!open) {
+        closed = true;
+        continue;
+      }
       const onSide = gate === 1 ? mineShort : mineLong;
       const margin = onSide ? (gate === 1 ? marginS : marginL) : (mineShort ? marginS : marginL);
       if (!onSide) {
@@ -1295,35 +1310,17 @@ async function scanPerpDeal(chain: GiftChain, book: Hex, from: string, gate: num
   }
   if (wrongSide) return "side";
   if (shortMargin) return "margin";
+  if (closed) return "closed";
   return null;
 }
 
 async function tradePerp(chain: GiftChain, from: string, gate: number, need: bigint, hi: bigint, cursor: bigint, pool: Hex): Promise<Hex> {
   const book = getAddress(`0x${hi.toString(16).padStart(40, "0")}`);
-  let found = await scanPerpDeal(chain, book, from, gate, need, cursor);
-  if (found == null) {
-    const was = currentDesk();
-    selectDesk(chain);
-    try {
-      const view = await readPerp(book, from);
-      const wantLong = gate !== 1;
-      const quote = view.quotes
-        .filter((row) => row.long !== wantLong && row.user.toLowerCase() !== from.toLowerCase() && row.price > 0n)
-        .sort((a, b) => (a.price === b.price ? 0 : wantLong ? (a.price < b.price ? -1 : 1) : a.price > b.price ? -1 : 1))[0];
-      const margin = formatUnits(need, chain === "xlayer" ? 6 : 18);
-      if (!quote && view.mark <= 0n) throw new Error("warm");
-      const hash = quote
-        ? await takePerp(from, book, quote.id, margin, 1, view.priced)
-        : await openPerp(from, book, wantLong, margin, 1, formatUnits(view.mark, 18));
-      await wait(chain, hash);
-    } finally {
-      selectDesk(was);
-    }
-    found = await scanPerpDeal(chain, book, from, gate, need, cursor);
-  }
+  const found = await scanPerpDeal(chain, book, from, gate, need, cursor);
   if (found == null) throw new Error("rest");
   if (found === "side") throw new Error("perp-side");
   if (found === "margin") throw new Error("perp-margin");
+  if (found === "closed") throw new Error("closed");
   const data = encodeFunctionData({ abi: RED_PACKET_ABI, functionName: "trade", args: [found, 0n] });
   await preflight(chain, from, pool, data);
   const hash = await send(chain, from, pool, data);
@@ -1350,7 +1347,7 @@ async function tradePerp(chain: GiftChain, from: string, gate: number, need: big
     functionName: "prizeOf",
     args: [getAddress(from)],
   });
-  if (prize === 0n) throw new Error("hold");
+  if (prize === 0n) return hash;
   return hash;
 }
 

@@ -323,12 +323,8 @@ async function approveErc20(from: string, token: Hex, amount: bigint) {
   const spot = spotAddress();
   if (!spot) throw new Error("spot");
   const allowance = await client.readContract({ address: token, abi: erc20, functionName: "allowance", args: [from as Hex, spot] });
-  if (allowance === amount) return;
-  if (allowance > 0n) {
-    const zero = encodeFunctionData({ abi: erc20, functionName: "approve", args: [spot, 0n] });
-    await probe(from, token, zero);
-    await send(from, token, zero);
-  }
+  if (allowance >= amount) return;
+  if (allowance > 0n) throw new Error("more");
   const data = encodeFunctionData({ abi: erc20, functionName: "approve", args: [spot, amount] });
   await probe(from, token, data);
   await send(from, token, data);
@@ -438,10 +434,8 @@ export async function buySpotCircuit(from: string, id: bigint, price: bigint) {
     functionName: "allowance",
     args: [from as Hex, spot],
   });
-  if (allowance !== price) {
-    if (allowance > 0n) {
-      await send(from, TAPE_USDT, encodeFunctionData({ abi: erc20, functionName: "approve", args: [spot, 0n] }));
-    }
+  if (allowance < price) {
+    if (allowance > 0n) throw new Error("more");
     await send(from, TAPE_USDT, encodeFunctionData({ abi: erc20, functionName: "approve", args: [spot, price] }));
   }
   const again = await client.readContract({ address: spot, abi, functionName: "lists", args: [id] });

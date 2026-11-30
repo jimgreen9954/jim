@@ -17,7 +17,7 @@ const abi = parseAbi([
   "function sell(uint256 amountIn, uint256 minOut)",
   "function deposit(uint256 amount)",
   "function assetOf(address account) view returns (uint256)",
-  "function buyWithUSDT(uint256 amountIn, uint256 minOut, uint256 minBem)",
+  "function buyWithUSDT(uint256 amountIn, uint256 minBem, uint256 minOut)",
   "function buyWithReleased(uint256 amount, uint256 minOut)",
   "function redeem(uint256 amount)",
 ]);
@@ -111,7 +111,7 @@ export function upDepositData(amountIn: bigint): Hex {
 }
 
 export function upUsdtBuyData(amountIn: bigint, minOut: bigint, minBem: bigint): Hex {
-  return encodeFunctionData({ abi, functionName: "buyWithUSDT", args: [amountIn, minOut, minBem] });
+  return encodeFunctionData({ abi, functionName: "buyWithUSDT", args: [amountIn, minBem, minOut] });
 }
 
 export async function redeemUp(from: string, amount: bigint): Promise<Hex> {

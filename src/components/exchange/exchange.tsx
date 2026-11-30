@@ -25,7 +25,7 @@ const InviteDock = lazy(() =>
   import("@/components/exchange/header-docks").then((m) => ({ default: m.InviteDock })),
 );
 
-type Floor = "desk" | "paper" | "shop" | "rules" | "canvas" | "me" | "mine";
+type Floor = "desk" | "paper" | "shop" | "rules" | "allow" | "canvas" | "me" | "mine";
 type DeskTab = "spot" | "perp";
 type ShopTab = "gate" | "chips" | "circuits" | "book";
 
@@ -43,6 +43,9 @@ const MineDesk = lazy(() =>
 );
 const Whitepaper = lazy(() =>
   import("@/components/exchange/whitepaper").then((m) => ({ default: m.Whitepaper })),
+);
+const AllowDesk = lazy(() =>
+  import("@/components/exchange/allow-desk").then((m) => ({ default: m.AllowDesk })),
 );
 const TapeCanvas = lazy(() =>
   import("@/components/exchange/tape-canvas").then((m) => ({ default: m.TapeCanvas })),
@@ -143,6 +146,7 @@ export function Exchange({
       if (named === "me" || named === "gift") setFloor("me");
       if (named === "gift") setGiftOpen(true);
       if (named === "brief" || named === "rules") setFloor("rules");
+      if (named === "allow") setFloor("allow");
     };
     apply();
     window.addEventListener("hashchange", apply);
@@ -204,6 +208,11 @@ export function Exchange({
             {floor === "rules" ? (
               <Suspense fallback={null}>
                 <Whitepaper />
+              </Suspense>
+            ) : null}
+            {floor === "allow" ? (
+              <Suspense fallback={null}>
+                <AllowDesk />
               </Suspense>
             ) : null}
           </div>
@@ -598,17 +607,6 @@ function Header({
     setDesk(side);
     go("desk", side);
   };
-  const tapeSite = () => (
-    <a
-      href="https://tapetape.org/"
-      target="_blank"
-      rel="noreferrer"
-      title={zh ? "去 TapeTape 交易" : "Trade on TapeTape"}
-      className="inline-flex h-8 shrink-0 items-center rounded-md border border-gold px-2 text-xs"
-    >
-      TapeTape
-    </a>
-  );
   return (
     <header className="desk-header sticky top-0 z-50 border-b border-gold px-2 sm:px-3 pt-[env(safe-area-inset-top)]">
       <div className="flex h-12 items-center gap-1 lg:hidden">
@@ -639,9 +637,8 @@ function Header({
             className="size-6 rounded-full"
           />
         </button>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center">
           <ChainSwitch compact onJump={openDesk} />
-          {tapeSite()}
           <ConnectButton compact />
         </div>
       </div>
@@ -672,10 +669,10 @@ function Header({
             </Suspense>
           ) : null}
           {item(zh ? "规则" : "Rules", floor === "rules", () => go("rules", "rules"))}
+          {item(zh ? "授权" : "Allow", floor === "allow", () => go("allow", "allow"))}
         </nav>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <ChainSwitch onJump={openDesk} />
-          {tapeSite()}
           <ConnectButton />
           {wide ? <SettingsMenu zh={zh} /> : null}
           {floor === "paper" ? (
@@ -750,6 +747,7 @@ function Header({
                   </Suspense>
                 </div>
                 {row(zh ? "文档" : "Docs", floor === "rules", () => go("rules", "rules"))}
+                {row(zh ? "授权" : "Allow", floor === "allow", () => go("allow", "allow"))}
                 <div className="mx-4 my-2 border-t border-white/10" />
                 {row(zh ? "工房" : "Workshop", floor === "shop" && shop === "book", () => {
                   setShop("book");
@@ -789,14 +787,6 @@ function Header({
                     <FeeBook />
                   </Suspense>
                 </div>
-                <a
-                  className="flex h-12 items-center px-4 text-[15px] text-ink/80"
-                  href="https://tapetape.org/"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  TapeTape
-                </a>
                 <a
                   className="flex h-12 items-center px-4 text-[15px] text-ink/80"
                   href="https://x.com/TAPELIQUID"

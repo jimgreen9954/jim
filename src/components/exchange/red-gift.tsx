@@ -418,6 +418,12 @@ export function RedGift({
             ? "现货已经成交。这一份红包合约只认它自己发起的兑换，FAB 和算力这两笔它盖不了章，奖金发不出来。"
             : "The spot trade filled. This packet contract only stamps its own swap, so it cannot pay out for FAB or hash.",
         );
+      else if (message === "catchup")
+        setNote(
+          zh
+            ? "标记和现价还没对齐，合约开不了，所以盖不了章。刚才钱包那一笔只更新了价格，没有开仓。等 30 秒再点一次盖章。对齐之后这一下才会开仓并盖章。"
+            : "The mark has not caught the spot, so the book will not open and the stamp cannot land. That signature only updated the price. Wait 30 seconds and tap Stamp again. Once they line up, that tap opens and stamps.",
+        );
       else if (message === "warm")
         setNote(
           zh
@@ -1132,6 +1138,50 @@ function ClaimBoard({
   );
 }
 
+function stampWhy(err: unknown, zh: boolean): string {
+  const message = err instanceof Error ? err.message : "";
+  const code = typeof err === "object" && err ? Number((err as { code?: number }).code) : NaN;
+  if (code === 4001 || /user rejected|denied|user denied/i.test(message))
+    return zh ? "你在钱包里取消了。再点一次盖章。" : "You cancelled in the wallet. Tap Stamp again.";
+  if (message === "far" || message === "drift")
+    return zh
+      ? "空单离开标记超过 1%，合约拒绝吃单，盖章也被拒。要等这张空单撤了，重新挂到标记 1% 以内。"
+      : "The short is more than 1% from the mark. The contract rejects the take, so the stamp is rejected too. It has to be cancelled and posted again within 1%.";
+  if (message === "shut")
+    return zh
+      ? "标记门关着，吃单和开仓都会被合约拒绝，所以盖不上。等标记对齐再点。"
+      : "The mark gate is shut, so takes and opens are rejected and the stamp cannot land. Wait until the mark lines up, then tap again.";
+  if (message === "catchup")
+    return zh
+      ? "标记还没跟上现价，开不了仓，所以盖不了章。刚才那一笔只更新了价格。等 30 秒再点一次盖章。"
+      : "The mark has not caught the spot, so it cannot open or stamp. That signature only updated the price. Wait 30 seconds and tap Stamp again.";
+  if (message === "keep" || message === "more")
+    return zh
+      ? "授权额度不够。请到「授权」里再授更多，然后再回来盖章。"
+      : "The allowance is not enough. Authorize more on Allowances, then stamp again.";
+  if (message === "nowallet" || message === "connected")
+    return zh ? "请先连接右上角钱包，再点一次盖章。" : "Connect the wallet at the top right, then tap Stamp again.";
+  if (message === "halt" || message === "oldperp" || message === "uphalt" || message === "tapehalt")
+    return zh ? "这份红包认的是旧合约，盖不了。创建人可以取回奖金，再发一份新的。" : "This packet is tied to an old book and cannot be stamped. The creator can take the prize back and send a new one.";
+  if (message === "rest" || message === "perp")
+    return zh ? "还没有找到符合条件、并且还开着的成交。先在这一对上成交，仓位不要平，再回来盖章。" : "No open fill matches this packet yet. Fill that book and leave the position open, then stamp.";
+  if (message === "closed" || message === "open")
+    return zh ? "这张仓已经平了，盖不了。要重新成交，并且保持开着。" : "That position is already closed, so it cannot be stamped. Fill again and leave it open.";
+  if (message === "hold")
+    return zh ? "已经盖过了。请保持仓位，5 分钟后再点领取。" : "It is already stamped. Keep the position open and claim after 5 minutes.";
+  if (message === "code" || message === "stamp")
+    return zh ? "这版红包还没被允许盖章。创建人需要先放行这一版。" : "This packet version is not allowed to stamp yet. The creator has to allow it first.";
+  if (message === "perp-side" || message === "task")
+    return zh ? "成交方向或数量和红包不一致，盖不了。按红包上写的方向和保证金再成交一笔。" : "The side or the size does not match the packet. Fill the side and margin written on it.";
+  if (message === "perp-margin" || message === "lev" || message === "margin")
+    return zh ? "保证金不够红包上的数量。按红包写的数量再成交。" : "The margin is short of the amount on the packet.";
+  if (message === "usdt" || message === "funds")
+    return zh ? "钱包里的保证金不够这一笔。" : "The wallet does not have enough margin for this.";
+  if (message === "revert")
+    return zh ? "链上拒绝了盖章。请确认仓位还开着，方向和保证金也和红包一致。" : "The chain rejected the stamp. The position has to stay open, on the side and margin written on the packet.";
+  return zh ? "没有盖上。再点一次。如果钱包弹了出来，请在钱包里确认。" : "It did not stamp. Tap again, and confirm it in the wallet if one opens.";
+}
+
 function PacketCard({
   book,
   paid,
@@ -1189,6 +1239,9 @@ function PacketCard({
   const [hold, setHold] = useState("");
   const [notedAt, setNotedAt] = useState(0);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const [hint, setHint] = useState<string | null>(null);
+  const [hintBad, setHintBad] = useState(false);
+  const [localBusy, setLocalBusy] = useState(false);
   const gate = useRef(false);
   useEffect(() => {
     const need = book.spotNeed > book.perpNeed ? book.spotNeed : book.perpNeed;
@@ -1251,29 +1304,58 @@ function PacketCard({
       })
       .catch(() => setHold(""));
   };
+  const tell = (text: string, bad: boolean) => {
+    setHint(text);
+    setHintBad(bad);
+    say(text, bad);
+  };
   const goTrade = () => {
-    if (gate.current || busy) return;
-    gate.current = true;
-    void act(async () => {
-      const from = await who();
-      say(
-        zh
-          ? "钱包窗口正在弹出。请只确认这一笔交易，不要重复点击。"
-          : "The wallet window is opening. Confirm only this trade, and do not tap again.",
-        false,
+    if (gate.current || localBusy) {
+      tell(
+        zh ? "上一笔还在进行。请到钱包窗口里确认，不要重复点。" : "The last step is still open. Confirm it in the wallet, and do not tap again.",
+        true,
       );
+      return;
+    }
+    gate.current = true;
+    setLocalBusy(true);
+    tell(zh ? "正在打开钱包。请只确认这一笔。" : "The wallet is opening. Confirm only this one.", false);
+    void (async () => {
       try {
-        await tradeRed(book.chain, from, book.lane, book.address);
+        const from = await who();
+        if (stake.perp) {
+          const need = book.spotNeed > book.perpNeed ? book.spotNeed : book.perpNeed;
+          const at = await perpNoted(book.chain, book.address, from, book.hi, book.gate, need, book.lo).catch(() => 0);
+          if (at > 0) {
+            setNotedAt(at);
+            tell(
+              zh ? "已经盖过章了。请保持仓位，倒计时结束再点领取。" : "Already stamped. Keep the position open, then claim when the timer ends.",
+              false,
+            );
+            return;
+          }
+        }
+        try {
+          await tradeRed(book.chain, from, book.lane, book.address);
+        } catch (err) {
+          if (!(err instanceof Error) || err.message !== "traded") throw err;
+        }
+        if (stake.perp) {
+          const need = book.spotNeed > book.perpNeed ? book.spotNeed : book.perpNeed;
+          const at = await perpNoted(book.chain, book.address, from, book.hi, book.gate, need, book.lo).catch(() => 0);
+          if (at > 0) setNotedAt(at);
+          tell(zh ? "盖上了。请保持仓位，5 分钟后再点领取。" : "Stamped. Keep the position open, then claim after 5 minutes.", false);
+          return;
+        }
+        tell(zh ? "盖上了。再点验证，通过后才能领。" : "Stamped. Check it, then you can claim.", false);
+        setStep("check");
       } catch (err) {
-        if (!(err instanceof Error) || err.message !== "traded") throw err;
-      }
-    })
-      .then((ok) => {
-        if (ok) setStep("check");
-      })
-      .finally(() => {
+        tell(stampWhy(err, zh), true);
+      } finally {
         gate.current = false;
-      });
+        setLocalBusy(false);
+      }
+    })();
   };
   const check = async () => {
     const from = self ?? (await who().catch(() => ""));
@@ -1471,14 +1553,22 @@ function PacketCard({
           </div>
         </div>
       ) : step === "go" ? (
-        <button
-          type="button"
-          className="gift-go disabled:opacity-40"
-          disabled={busy}
-          onClick={goTrade}
-        >
-          {stake.perp ? (zh ? "盖章" : "Stamp") : zh ? "去交易" : "Trade"}
-        </button>
+        <>
+          <button type="button" className="gift-go" onClick={goTrade}>
+            {localBusy
+              ? zh
+                ? "正在打开钱包…"
+                : "Opening the wallet…"
+              : stake.perp
+                ? zh
+                  ? "盖章"
+                  : "Stamp"
+                : zh
+                  ? "去交易"
+                  : "Trade"}
+          </button>
+          {hint ? <p className={`mt-2 text-sm leading-5 ${hintBad ? "text-sell" : "text-ink"}`}>{hint}</p> : null}
+        </>
       ) : step === "check" ? (
         <button
           type="button"
