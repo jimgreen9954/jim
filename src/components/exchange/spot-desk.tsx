@@ -1111,6 +1111,8 @@ export function SpotDesk({
               <p className="px-3 pt-2 text-[10px] text-ink/40">{lang === "zh" ? "热门" : "Hot"}</p>
               {(
                 [
+                  ["bembnb", "BEM/BNB"],
+                  ["bemokb", "BEM/OKB"],
                   ["bem", "BEM/USDT"],
                   ["upusdt", "UP/USDT"],
                   ["upbem", "UP/BEM"],

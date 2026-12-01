@@ -81,8 +81,6 @@ contract RedPerp {
     mapping(uint256 => bool) private used;
     /// First time this fill was shown. The prize waits until it is still open after HOLD.
     mapping(uint256 => uint256) public noted;
-    /// A counterparty can be paid once on this packet.
-    mapping(address => bool) public rivalUsed;
 
     event Claimed(address indexed who, uint256 indexed day, uint256 amount);
     event Funded(address indexed from, uint256 amount);
@@ -195,17 +193,14 @@ contract RedPerp {
         require(other != address(0) && other != msg.sender, "task");
         if (noted[dealId] == 0) {
             IStamp(STAMP).take(book, dealId);
-            require(!rivalUsed[other], "rival");
             noted[dealId] = block.timestamp;
             locked = 0;
             return;
         }
         require(block.timestamp >= noted[dealId] + HOLD, "hold");
-        require(!rivalUsed[other], "rival");
         uint256 day = sgDay(block.timestamp);
         require(tradedDay[msg.sender] != day, "day");
         _room(day);
-        rivalUsed[other] = true;
         used[dealId] = true;
         _owe(day);
         emit Traded(msg.sender, day, dealId, margin);

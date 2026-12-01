@@ -61,7 +61,7 @@ const zhBody: Section[] = [
  h: "奖励和回购",
  ps: [
  "返佣先到先得，不为每个人预留。多签取走返佣要先排队，满 24 小时才能取。",
- "合约任务红包只认发出之后才开的仓，同一张仓只能领一次。仓位还要再开着 5 分钟，满时后一笔领走。每个人自己隔 3 分钟，不是整份红包一起等。同一个对手只能领一次。两条链只允许最新版：BSC 0xbcf49f6ed15431bc60316cfd16381371ff651eb23d27e3244a69a40d12bd857a，X Layer 0x02f01c1b0db05a210053e4c1d8bb7b7509753a44ce09f0b95741becedb0d561d。没有 5 分钟限制的旧版和领奖分两笔的上一版都已撤回。旧红包已停发。X Layer 志愿红包 0x1A0567219e796Df983Fe584d44E7245B69E72836 还有 3 USDT0，BSC 志愿红包 0x2F0E6F04E7ABeF8140f98c5d8cCDbdc47BA94cD2 还有 0.06 BEM，资助人可以取回。",
+ "合约任务红包只认发出之后才开的仓，同一张仓只能领一次。仓位还要再开着 5 分钟，满时后一笔领走。每个人自己隔 3 分钟，不是整份红包一起等。两条链都已允许新版：BSC 0x872cc51f82908fab675ce8fd15a4ba50076beffe02f29274ac93299cd4c8b54f，X Layer 0x46cf07e14b7413a445d853044a6fe0548c192a74791adfed042932bb470318ba。新版不再限制同一个对手，每人自己的成交符合条件就能领。已经发出的旧红包仍是旧规则，要另发一份。",
  "回购和销毁没有合约强制执行。每个自然月，用当月手续费的 50% 加上用户铸造收入买入 TAPE，再打进黑洞。以当月成交哈希为准。官方铸造不进回购。",
  ],
  },
@@ -120,7 +120,7 @@ const en: Section[] = [
  h: "Rewards and buyback",
  ps: [
  "The rebate is first come, first served. Nothing is reserved per user. The multisig queues a withdrawal and waits 24 hours.",
- "A perpetual task packet counts only a position opened after the packet, and that position can be claimed once. It must stay open for 5 minutes, then one transaction pays it. Each person waits 3 minutes, not the whole packet. The same counterparty can be paid only once. Each chain allows only the current code: BSC 0xbcf49f6ed15431bc60316cfd16381371ff651eb23d27e3244a69a40d12bd857a, X Layer 0x02f01c1b0db05a210053e4c1d8bb7b7509753a44ce09f0b95741becedb0d561d. The version with no 5-minute wait and the previous two-step version are revoked. Old packets are closed. The X Layer volunteer packet 0x1A0567219e796Df983Fe584d44E7245B69E72836 still holds 3 USDT0. The BSC volunteer packet 0x2F0E6F04E7ABeF8140f98c5d8cCDbdc47BA94cD2 still holds 0.06 BEM. The funder can take the rest back.",
+ "A perpetual task packet counts only a position opened after the packet, and that position can be claimed once. It must stay open for 5 minutes, then one transaction pays it. Each person waits 3 minutes, not the whole packet. Both chains now allow the new code: BSC 0x872cc51f82908fab675ce8fd15a4ba50076beffe02f29274ac93299cd4c8b54f, X Layer 0x46cf07e14b7413a445d853044a6fe0548c192a74791adfed042932bb470318ba. It no longer limits one counterparty. Each qualifying fill can be claimed. A packet already sent keeps the old rule. Send a new one.",
  "There is no forced buyback or burn in a contract. Each month, half of that month's fees plus user mint income is used to buy TAPE and send it to the burn address. The month's transaction hash is the record. Official mints are not included.",
  ],
  },

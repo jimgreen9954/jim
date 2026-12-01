@@ -27,9 +27,11 @@ import {
   taskLine,
   taskStake,
   tradeRed,
+  shipPerpCode,
   tradedNow,
   perpNoted,
   perpRedState,
+  perpStampFault,
   walletHold,
   withdrawRed,
   type GiftAsset,
@@ -307,8 +309,8 @@ export function RedGift({
       else if (message === "stamped")
         setNote(
           zh
-            ? "做多已经盖章。再点一次领取，奖金才会进入这个钱包。"
-            : "The long fill is stamped. Tap Claim once more. Only then does the prize enter this wallet.",
+            ? "做多盖章后，再点一次领取，奖金才会进入这个钱包。只开仓不算盖章。"
+            : "After the long is stamped, tap Claim once more. Only then does the prize enter this wallet. Opening a position is not a stamp.",
         );
       else if ((err as { code?: number }).code === 4001 || /user rejected|denied/i.test(detail))
         setNote(
@@ -441,6 +443,12 @@ export function RedGift({
           zh
             ? "这份红包认的是旧订单簿。交易台不在旧本上新开仓，也不再部署新的。"
             : "This packet is tied to an old book. The desk does not open there, and no new book is being deployed.",
+        );
+      else if (message === "rival")
+        setNote(
+          zh
+            ? "要换的是对手，不是你自己。这份红包里这个空头已经用过，你换地址开多也盖不了。请让一个还没参加过的钱包来做空，你再对他开多，然后再盖章领取。"
+            : "Change the counterparty, not your own wallet. That short was already used on this packet, so a new long against them cannot stamp. Have a wallet that has not joined open the short, then open your long against them.",
         );
       else if (message === "perp" || message === "perp-side" || message === "perp-margin")
         setNote(
@@ -760,6 +768,28 @@ export function RedGift({
             </>
           ) : (
             <div className="mt-3">
+              {officialHere ? (
+                <button
+                  type="button"
+                  className="mb-2 min-h-11 w-full border border-gold text-sm"
+                  disabled={busy}
+                  onClick={() => {
+                    const chain = pick;
+                    void run(async () => {
+                      const from = await who();
+                      await shipPerpCode(chain, from);
+                      setNote(
+                        zh
+                          ? "这一链已允许新红包，同一对手可以多人领取。请换到另一条链的多签再点一次，然后另发一份新红包。"
+                          : "This chain now allows the new packet. The same counterparty can be claimed by each qualifying fill. Switch to the other chain's multisig and tap again, then send a new packet.",
+                      );
+                      return "ok" as const;
+                    });
+                  }}
+                >
+                  {zh ? "多签允许新红包" : "Allow the new packet"}
+                </button>
+              ) : null}
               {officialHere ? (
                 <div className="gift-seg mb-2">
                   <button type="button" data-on={lane === "volunteer" ? "1" : "0"} onClick={() => setLane("volunteer")}>
@@ -1163,6 +1193,10 @@ function stampWhy(err: unknown, zh: boolean): string {
     return zh ? "请先连接右上角钱包，再点一次盖章。" : "Connect the wallet at the top right, then tap Stamp again.";
   if (message === "halt" || message === "oldperp" || message === "uphalt" || message === "tapehalt")
     return zh ? "这份红包认的是旧合约，盖不了。创建人可以取回奖金，再发一份新的。" : "This packet is tied to an old book and cannot be stamped. The creator can take the prize back and send a new one.";
+  if (message === "rival" || /rival/i.test(message))
+    return zh
+      ? "要换的是对手，不是你自己。这份红包里这个空头已经用过，你换地址开多也盖不了。请让一个还没参加过的钱包来做空，你再对他开多，然后再盖章领取。"
+      : "Change the counterparty, not your own wallet. That short was already used on this packet, so a new long against them cannot stamp. Have a wallet that has not joined open the short, then open your long against them.";
   if (message === "rest" || message === "perp")
     return zh ? "还没有找到符合条件、并且还开着的成交。先在这一对上成交，仓位不要平，再回来盖章。" : "No open fill matches this packet yet. Fill that book and leave the position open, then stamp.";
   if (message === "closed" || message === "open")
@@ -1276,6 +1310,14 @@ function PacketCard({
       .catch(() => {
         if (!dead) setNotedAt(0);
       });
+    void perpStampFault(book.chain, book.address, self, book.hi, book.gate, need, book.lo)
+      .then((fault) => {
+        if (dead || !fault || fault === "rest") return;
+        const text = stampWhy(new Error(fault === "side" ? "perp-side" : fault === "margin" ? "perp-margin" : fault), zh);
+        setHint(text);
+        setHintBad(true);
+      })
+      .catch(() => undefined);
     return () => {
       dead = true;
     };
@@ -1307,7 +1349,6 @@ function PacketCard({
   const tell = (text: string, bad: boolean) => {
     setHint(text);
     setHintBad(bad);
-    say(text, bad);
   };
   const goTrade = () => {
     if (gate.current || localBusy) {
@@ -1329,7 +1370,7 @@ function PacketCard({
           if (at > 0) {
             setNotedAt(at);
             tell(
-              zh ? "已经盖过章了。请保持仓位，倒计时结束再点领取。" : "Already stamped. Keep the position open, then claim when the timer ends.",
+              zh ? "这笔仓已经盖过章。请保持仓位，倒计时结束再点领取。" : "This fill is already stamped. Keep it open, then claim when the timer ends.",
               false,
             );
             return;
@@ -1339,11 +1380,23 @@ function PacketCard({
           await tradeRed(book.chain, from, book.lane, book.address);
         } catch (err) {
           if (!(err instanceof Error) || err.message !== "traded") throw err;
+          tell(
+            zh ? "今天这份红包已经完成过。刚才没有盖章，新开的仓也不会变成已盖章。" : "This packet is already finished today. That tap did not stamp, and a new position is not marked stamped.",
+            true,
+          );
+          return;
         }
         if (stake.perp) {
           const need = book.spotNeed > book.perpNeed ? book.spotNeed : book.perpNeed;
           const at = await perpNoted(book.chain, book.address, from, book.hi, book.gate, need, book.lo).catch(() => 0);
-          if (at > 0) setNotedAt(at);
+          if (at <= 0) {
+            tell(
+              zh ? "没有盖上。只开仓不算盖章，仓位还在的话再点一次盖章。" : "It did not stamp. Opening a position is not a stamp. If it is still open, tap Stamp again.",
+              true,
+            );
+            return;
+          }
+          setNotedAt(at);
           tell(zh ? "盖上了。请保持仓位，5 分钟后再点领取。" : "Stamped. Keep the position open, then claim after 5 minutes.", false);
           return;
         }
@@ -1393,7 +1446,7 @@ function PacketCard({
       <Fold zh={zh}>
         <p>{personal ? (zh ? "个人创建" : "Personal") : zh ? "官方创建" : "Official"}</p>
         <p className="mt-1">{line}</p>
-        {step === "join" ? (
+        {step === "join" && !hint ? (
           <p className="mt-1">
             {stake.perp
               ? zh
@@ -1404,7 +1457,7 @@ function PacketCard({
                 : "Read how much this swap returns. The wallet opens only after you agree. Claim the packet only after the swap is checked."}
           </p>
         ) : null}
-        {step === "go" ? (
+        {step === "go" && !hint ? (
           <p className="mt-1">
             {stake.perp
               ? zh
@@ -1430,6 +1483,7 @@ function PacketCard({
           </p>
         ) : null}
       </Fold>
+      {hint ? <p className={`mt-2 text-sm leading-5 ${hintBad ? "text-sell" : "text-ink"}`}>{hint}</p> : null}
       {reclaim ? (
         <button
           type="button"
@@ -1480,7 +1534,7 @@ function PacketCard({
           <p className="mt-3 text-sm leading-5 text-ink">
             {left > 0
               ? zh
-                ? `已登记，请保持仓位，5 分钟后再点领取。还剩 ${Math.floor(left / 60)}:${(left % 60).toString().padStart(2, "0")}。提前平仓，这张仓就作废。`
+                ? `这笔仓已盖章。请保持仓位，5 分钟后再点领取。还剩 ${Math.floor(left / 60)}:${(left % 60).toString().padStart(2, "0")}。只开仓不会出现这里。`
                 : `Noted. Keep the position open, then claim after 5 minutes. ${Math.floor(left / 60)}:${(left % 60).toString().padStart(2, "0")} left. Closing it first voids this fill.`
               : zh
                 ? "5 分钟已到。点领取，钱包只确认一次，奖金直接进钱包。仓位已经平掉的话，这一张作废。"
@@ -1512,7 +1566,7 @@ function PacketCard({
         </button>
       ) : step === "ask" ? (
         <div className="mt-3 bg-paper px-3 py-3 text-left">
-          <p className="text-base text-ink">{line}</p>
+          <p className="text-base text-ink">{zh ? "确认这一笔" : "Confirm this one"}</p>
           <p className="mt-2 text-sm text-ink/60">
             {zh ? "可用余额" : "Available"}
           </p>
@@ -1567,7 +1621,6 @@ function PacketCard({
                   ? "去交易"
                   : "Trade"}
           </button>
-          {hint ? <p className={`mt-2 text-sm leading-5 ${hintBad ? "text-sell" : "text-ink"}`}>{hint}</p> : null}
         </>
       ) : step === "check" ? (
         <button

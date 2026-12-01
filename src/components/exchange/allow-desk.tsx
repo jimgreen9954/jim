@@ -52,6 +52,8 @@ type Row = {
 const ROWS: Row[] = [
   { id: "bsc-usdt-spot", chain: 56, what: "现货", token: BSC.usdt, symbol: "USDT", spender: BSC.router, who: "现货路由" },
   { id: "bsc-bem-spot", chain: 56, what: "现货", token: BSC.bem, symbol: "BEM", spender: BSC.router, who: "现货路由" },
+  { id: "bsc-bem-bnb", chain: 56, what: "现货", token: BSC.bem, symbol: "BEM", spender: BSC.router, who: "BEM/BNB" },
+  { id: "bsc-bnb-bem", chain: 56, what: "现货", token: BSC.wbnb, symbol: "BNB", spender: BSC.router, who: "BEM/BNB" },
   { id: "bsc-up-pool", chain: 56, what: "现货", token: BSC.up, symbol: "UP", spender: UP_POOL, who: "UP 池" },
   { id: "bsc-bem-up", chain: 56, what: "现货", token: BSC.bem, symbol: "BEM", spender: UP_POOL, who: "UP 池" },
   { id: "bsc-usdt-up", chain: 56, what: "现货", token: BSC.usdt, symbol: "USDT", spender: UP_POOL, who: "UP 池" },
@@ -64,7 +66,8 @@ const ROWS: Row[] = [
   { id: "bsc-zec-perp", chain: 56, what: "合约", token: BSC.usdt, symbol: "USDT", spender: ZEC_COIN_BOOK, who: "ZEC 合约" },
   { id: "bsc-up-perp", chain: 56, what: "合约", token: BSC.usdt, symbol: "USDT", spender: UP_COIN_BOOK, who: "UP 合约" },
   { id: "x-usdt-spot", chain: 196, what: "现货", token: OKB.usdt, symbol: "USDT0", spender: OKB.router, who: "现货路由" },
-  { id: "x-bem-v3", chain: 196, what: "现货", token: FAB_BEM, symbol: "BEM", spender: X_V3, who: "BEM 路由" },
+  { id: "x-bem-v3", chain: 196, what: "现货", token: FAB_BEM, symbol: "BEM", spender: X_V3, who: "BEM/OKB" },
+  { id: "x-okb-bem", chain: 196, what: "现货", token: OKB.wokb, symbol: "OKB", spender: X_V3, who: "BEM/OKB" },
   { id: "x-tape-pool", chain: 196, what: "现货", token: TAPE_TOKEN, symbol: "TAPE", spender: OPEN_POOL, who: "TAPE 池" },
   { id: "x-bem-pool", chain: 196, what: "现货", token: FAB_BEM, symbol: "BEM", spender: OPEN_POOL, who: "TAPE 池" },
   { id: "x-bem-permit", chain: 196, what: "现货", token: FAB_BEM, symbol: "BEM", spender: PERMIT2, who: "Permit2" },

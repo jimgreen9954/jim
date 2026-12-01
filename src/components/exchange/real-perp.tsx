@@ -167,6 +167,7 @@ function DeskLadder({
   onTake,
   onCancel,
   onPrice,
+  onAim,
   onSize,
 }: {
   rows: { perp: string; quote: BookQuote }[];
@@ -182,6 +183,7 @@ function DeskLadder({
   onTake: (book: string, quote: BookQuote) => void;
   onCancel: (book: string, quote: BookQuote) => void;
   onPrice: (px: number) => void;
+  onAim: (quote: BookQuote) => void;
   onSize: (margin: number) => void;
 }) {
   const drawn = rows.map(({ perp, quote }) => {
@@ -310,6 +312,7 @@ function DeskLadder({
         type="button"
         onClick={() => {
           if (row.px > 0) onPrice(row.px);
+          if (!row.ghost && row.quote?.id != null) onAim(row.quote);
         }}
         className={`book-row relative grid w-full grid-cols-3 overflow-hidden px-2 text-left font-mono text-[12px] hover:bg-black/5 ${mine ? "bg-[#17875a]/10" : ""}`}
       >
@@ -454,6 +457,7 @@ export function RealPerp({
   >([]);
   const [ticketMore, setTicketMore] = useState(false);
   const [limit, setLimit] = useState("");
+  const [aimed, setAimed] = useState<BookQuote | null>(null);
   const [board, setBoard] = useState([]);
   const [guard, setGuard] = useState("easy");
   const [tpText, setTpText] = useState("");
@@ -970,8 +974,8 @@ export function RealPerp({
     else if (message === "drift")
       setNote(
         lang === "zh"
-          ? "这张对手单离开标记超过 1%，合约吃不了。这一下没有再挂新单。等标记走近后再点。"
-          : "That order is more than 1% from the mark, so the contract will not take it. Nothing new was posted. Wait until the mark is closer.",
+          ? "只挂单的价格离开标记超过 1%，合约不收。改成市价再点，就按标记价开。"
+          : "A post-only price more than 1% from the mark is rejected. Switch to market and it opens at the mark.",
       );
     else if (message === "gap")
       setNote(
@@ -1139,7 +1143,7 @@ export function RealPerp({
           setNote(
             lang === "zh"
               ? coin === "up" || coin === "tape" || coin === "fab"
-                ? "记上一步，没有开仓。标记大约只走 0.5%。等 30 秒再点。差还在 1% 以外时，按钮仍是「更新价格」。"
+                ? "价格走了一步，没有开仓。还差超过 1% 的话，30 秒后再点一次「更新价格」。"
                 : "只记下了一次价格，没有开仓。要是还差着，等一会儿再点。不会自己连着记。"
               : coin === "up" || coin === "tape" || coin === "fab"
                 ? "One step was recorded. Nothing was opened. The mark moves about 0.5%. Wait 30 seconds and tap again. The button stays “Update the price” until the gap is inside 1%."
@@ -1539,14 +1543,7 @@ export function RealPerp({
       setCard(side);
     };
     if (needMark && (coin === "up" || coin === "tape" || coin === "fab")) {
-      void markGuard(coin).then((on) => {
-        setGuardOn(on);
-        if (on === false) {
-          run((from) => pokeBook(from, perp), "poke");
-          return;
-        }
-        go();
-      });
+      run((from) => pokeBook(from, perp), "poke");
       return;
     }
     go();
@@ -1917,6 +1914,7 @@ export function RealPerp({
                         setOrderStyle("limit");
                         setLimit(px.toFixed(4));
                       },
+                      onAim: (quote) => setAimed(quote),
                       onSize: (margin) => {
                         setSizePct(0);
                         setMargin(margin.toFixed(2));
@@ -2539,7 +2537,10 @@ export function RealPerp({
                                         </span>
                                         <input
                                           value={limit}
-                                          onChange={(event) => setLimit(event.target.value)}
+                                          onChange={(event) => {
+                                            setAimed(null);
+                                            setLimit(event.target.value);
+                                          }}
                                           inputMode="decimal"
                                           className="w-full bg-transparent font-mono text-base outline-none"
                                         />
@@ -2992,21 +2993,10 @@ export function RealPerp({
                                             guardOn === false
                                               ? /* @__PURE__ */ jsx("p", {
                                                   className: "desk-extra",
-                                                  children: (() => {
-                                                    const left = bookStat?.steps;
-                                                    const mins = left != null && left > 0 ? Math.max(1, Math.ceil((left - 1) / 2)) : 0;
-                                                    return left != null && left > 0
-                                                      ? lang === "zh"
-                                                        ? left >= 48
-                                                          ? "价格同步中，至少还需约 48 次，大约 24 分钟。每 30 秒点一次「更新价格」。旧样本要等满 10 分钟才会退出均价。"
-                                                          : `价格同步中，还需 ${left} 次，大约 ${mins} 分钟。每 30 秒点一次「更新价格」。这是按 10 分钟均价算的，不是按每次 0.5%。`
-                                                        : left >= 48
-                                                          ? "The price is catching up. At least about 48 taps, about 24 minutes. Tap “Update the price” every 30 seconds. Old samples leave the average only after 10 minutes."
-                                                          : `The price is catching up. ${left} more taps, about ${mins} minutes, one every 30 seconds. This counts the 10-minute average, not a 0.5% step.`
-                                                      : lang === "zh"
-                                                        ? "价格暂停中，只能平仓。点「更新价格」每 30 秒记一次，不会自己连着记。"
-                                                        : "The price is paused. Close only. “Update the price” records once every 30 seconds. It does not keep going.";
-                                                  })(),
+                                                  children:
+                                                    lang === "zh"
+                                                      ? "标记和现价差超过 1%。点「更新价格」，马上打开钱包，只改价格，不开仓。"
+                                                      : "The mark and spot differ by more than 1%. Tap “Update the price”. The wallet opens now. It only moves the price, and does not open a trade.",
                                                 })
                                               : null,
                                             bookStat && bookStat.samples != null && bookStat.samples < 20
@@ -3061,21 +3051,6 @@ export function RealPerp({
                                         children: c.badPrice,
                                       })
                                     : null,
-                                  needMark && (coin === "up" || coin === "tape" || coin === "fab")
-                                    ? /* @__PURE__ */ jsx("p", {
-                                        className: "text-xs text-ink/70",
-                                        children: (() => {
-                                          const left = bookStat?.steps;
-                                          return lang === "zh"
-                                            ? left != null && left > 0
-                                              ? `开不了。标记和现价差超过约 1%。钱包确认一次只走约 0.5%，还要 ${left} 次，每 30 秒一次。这一下不开仓。`
-                                              : "开不了。标记和现价差超过约 1%。钱包确认一次只走约 0.5%。这一下不开仓。"
-                                            : left != null && left > 0
-                                              ? `Cannot open. The mark and spot differ by more than about 1%. One wallet confirmation moves about 0.5%. ${left} more, once every 30 seconds. This tap does not open.`
-                                              : "Cannot open. The mark and spot differ by more than about 1%. One wallet confirmation moves about 0.5%. This tap does not open.";
-                                        })(),
-                                      })
-                                    : null,
                                   <button
                                     type="button"
                                     className={`min-h-11 w-full text-sm ${intent === "short" ? "hl-sell" : "hl-buy"}`}
@@ -3092,37 +3067,7 @@ export function RealPerp({
                                         return;
                                       }
                                       if (needMark && (coin === "up" || coin === "tape" || coin === "fab")) {
-                                        void markGuard(coin).then((on) => {
-                                          setGuardOn(on);
-                                          if (on === false) {
-                                            run((from) => pokeBook(from, perp), "poke");
-                                            return;
-                                          }
-                                          if (!(Number(margin) >= 1)) {
-                                            setBad(true);
-                                            setNote(
-                                              lang === "zh"
-                                                ? "价格可以开了。先填写保证金，开多少就是多少。"
-                                                : "The price can open. Enter the margin. The order uses that amount.",
-                                            );
-                                            return;
-                                          }
-                                          if (!levOk) {
-                                            setBad(true);
-                                            setNote(
-                                              lang === "zh"
-                                                ? `这个杠杆超过这本现在能开的额度，最多 ${levMax} 倍。把倍数降下来再点。`
-                                                : `That leverage is above this book. The most it can open is ${levMax}×. Lower it, then tap again.`,
-                                            );
-                                            return;
-                                          }
-                                          if (usdtShort) {
-                                            setBad(true);
-                                            setNote(shortLine);
-                                            return;
-                                          }
-                                          setCard(intent);
-                                        });
+                                        run((from) => pokeBook(from, perp), "poke");
                                         return;
                                       }
                                       if (!levOk) {
@@ -3386,6 +3331,16 @@ export function RealPerp({
                                                       ? quote
                                                       : pick;
                                                 }, null);
+                                                const hit =
+                                                  aimed && aimed.long !== long
+                                                    ? book.find(
+                                                        (quote) =>
+                                                          quote.id === aimed.id &&
+                                                          quote.price > 0n &&
+                                                          quote.user?.toLowerCase() !== mineAddr,
+                                                      )
+                                                    : undefined;
+                                                const pick = hit ?? best;
                                                 const liveMark =
                                                   fresh && fresh.mark > 0n
                                                     ? Number(formatUnits(fresh.mark, 18))
@@ -3396,40 +3351,53 @@ export function RealPerp({
                                                     : liveMark > 0
                                                       ? liveMark
                                                       : 0;
-                                                if (best && orderStyle !== "post") {
-                                                  const awayPx = Number(formatUnits(best.price, 18));
+                                                if (pick && orderStyle !== "post") {
+                                                  const awayPx = Number(formatUnits(pick.price, 18));
+                                                  const far =
+                                                    liveMark > 0 &&
+                                                    awayPx > 0 &&
+                                                    Math.abs(awayPx - liveMark) / liveMark > 0.01;
+                                                  const tol = 0.00005;
                                                   const crosses =
-                                                    orderStyle !== "limit" ||
-                                                    (awayPx > 0 &&
-                                                      (long ? want + 1e-8 >= awayPx : want <= awayPx + 1e-8));
+                                                    !far &&
+                                                    (Boolean(hit) ||
+                                                      orderStyle !== "limit" ||
+                                                      (awayPx > 0 &&
+                                                        (long ? want + tol >= awayPx : want - tol <= awayPx)));
                                                   if (crosses && awayPx > 0) {
                                                     const typed = Number(sendMargin);
-                                                    const quoteMargin = Number(formatUnits(best.margin, dec));
+                                                    const quoteMargin = Number(formatUnits(pick.margin, dec));
                                                     if (!(typed >= 1)) throw new Error("amount");
                                                     const use = Math.min(typed, quoteMargin > 0 ? quoteMargin : typed);
+                                                    setAimed(null);
                                                     return takePerp(
                                                       from,
                                                       perp,
-                                                      best.id,
+                                                      pick.id,
                                                       use.toFixed(2),
                                                       sendLev,
                                                       true,
                                                     );
                                                   }
                                                 }
-                                                const sendPx =
+                                                let sendPx =
                                                   orderStyle === "limit" || orderStyle === "post"
                                                     ? px
                                                     : liveMark > 0
                                                       ? liveMark.toFixed(8)
                                                       : px;
                                                 if (
-                                                  (orderStyle === "limit" || orderStyle === "post") &&
                                                   liveMark > 0 &&
                                                   Number(sendPx) > 0 &&
                                                   Math.abs(Number(sendPx) - liveMark) / liveMark > 0.01
-                                                )
-                                                  throw new Error("drift");
+                                                ) {
+                                                  if (orderStyle === "post") throw new Error("drift");
+                                                  sendPx = liveMark.toFixed(8);
+                                                }
+                                                const skippedFar = Boolean(pick && orderStyle !== "post" && liveMark > 0 && (() => {
+                                                  const awayPx = Number(formatUnits(pick.price, 18));
+                                                  return awayPx > 0 && Math.abs(awayPx - liveMark) / liveMark > 0.01;
+                                                })());
                                                 const posted = await openPerp(
                                                   from,
                                                   perp,
@@ -3438,15 +3406,17 @@ export function RealPerp({
                                                   sendLev,
                                                   sendPx,
                                                 );
-                                                setTimeout(
-                                                  () =>
-                                                    setNote(
-                                                      lang === "zh"
-                                                        ? "单已经挂上。对手价离开标记超过 1% 时不会马上成交，仓位要等有人来吃。"
-                                                        : "The order is on the book. It does not fill while the other side is more than 1% from the mark.",
-                                                    ),
-                                                  0,
-                                                );
+                                                if (skippedFar) {
+                                                  setTimeout(
+                                                    () =>
+                                                      setNote(
+                                                        lang === "zh"
+                                                          ? "单已经挂上。离标记超过 1% 的对手单没有吃。"
+                                                          : "Your order is on the book. The order more than 1% from the mark was not taken.",
+                                                      ),
+                                                    0,
+                                                  );
+                                                }
                                                 return posted;
                                               })();
                                             if (guard !== "off") {

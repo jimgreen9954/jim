@@ -389,7 +389,8 @@ async function send(chain: GiftChain, from: string, to: Hex, data: Hex, value = 
   } catch (err) {
     const text = err instanceof Error ? err.message : "";
     if (/exceeds the balance|insufficient funds|OutOfFunds/i.test(text)) throw new Error("funds");
-    const known = ["deployer", "creator", "amount", "life", "mode", "range", "packets", "dust", "rule", "late", "empty", "day", "cap", "early", "credit", "token", "native", "bot", "pace", "task", "buy", "fee", "pull", "prize", "closed", "begun", "desk", "placed"];
+    if (/rival/i.test(text)) throw new Error("rival");
+    const known = ["deployer", "creator", "amount", "life", "mode", "range", "packets", "dust", "rule", "late", "empty", "day", "cap", "early", "credit", "token", "native", "bot", "pace", "task", "buy", "fee", "pull", "prize", "closed", "begun", "desk", "placed", "rival", "hold", "open", "used", "code"];
     const hit = known.find((item) => text === item || text.includes(`: ${item}`) || text.includes(`"${item}"`));
     if (hit) throw new Error(hit);
     throw new Error("net");
@@ -411,7 +412,7 @@ async function preflight(chain: GiftChain, from: string, to: Hex, data: Hex, val
     if (which === "ok" || which === "slow") return;
     const text = which instanceof Error ? which.message : "";
     if (/exceeds the balance|insufficient funds|OutOfFunds/i.test(text)) throw new Error("funds");
-    const known = ["deployer", "creator", "amount", "life", "mode", "range", "packets", "dust", "rule", "late", "empty", "day", "cap", "early", "credit", "token", "native", "bot", "pace", "task", "buy", "fee", "pull", "prize", "closed", "desk", "placed", "owed", "used", "code", "safe"];
+    const known = ["deployer", "creator", "amount", "life", "mode", "range", "packets", "dust", "rule", "late", "empty", "day", "cap", "early", "credit", "token", "native", "bot", "pace", "task", "buy", "fee", "pull", "prize", "closed", "desk", "placed", "owed", "used", "code", "safe", "rival", "hold", "open"];
     const hit = known.find((item) => text === item || text.includes(`: ${item}`) || text.includes(`"${item}"`));
     throw new Error(hit ?? "revert");
   } finally {
@@ -462,10 +463,12 @@ const RETIRED_PERP: Record<GiftChain, Hex[]> = {
   bsc: [
     "0xf3e39c896ea131c4ef93fa17f4d289f01cb2ca709e455d6ab545e5cf4a9de638",
     "0x9b2eefca769b0112c3820bb18ff61002d4e71dc5ff014bf78d16f3a1fd650cfb",
+    "0xbcf49f6ed15431bc60316cfd16381371ff651eb23d27e3244a69a40d12bd857a",
   ],
   xlayer: [
     "0xfd5cdb793998f74254bef092e420d5aedface9f11d84827670faf8ed9954b88a",
     "0x4569d669767795846444bd7fac928d111a18f59e69dea573631e97f780edbe6a",
+    "0x02f01c1b0db05a210053e4c1d8bb7b7509753a44ce09f0b95741becedb0d561d",
   ],
 };
 
@@ -1314,13 +1317,48 @@ async function scanPerpDeal(chain: GiftChain, book: Hex, from: string, gate: num
   return null;
 }
 
-async function tradePerp(chain: GiftChain, from: string, gate: number, need: bigint, hi: bigint, cursor: bigint, pool: Hex): Promise<Hex> {
+/** Why this wallet cannot stamp yet. null means the fill can be stamped. */
+export async function perpStampFault(
+  chain: GiftChain,
+  pool: Hex,
+  from: string,
+  hi: bigint,
+  gate: number,
+  need: bigint,
+  cursor: bigint,
+): Promise<"rest" | "side" | "margin" | "closed" | "rival" | null> {
+  if (hi === 0n || need <= 0n) return "rest";
   const book = getAddress(`0x${hi.toString(16).padStart(40, "0")}`);
   const found = await scanPerpDeal(chain, book, from, gate, need, cursor);
-  if (found == null) throw new Error("rest");
-  if (found === "side") throw new Error("perp-side");
-  if (found === "margin") throw new Error("perp-margin");
-  if (found === "closed") throw new Error("closed");
+  if (found == null) return "rest";
+  if (found === "side" || found === "margin" || found === "closed") return found;
+  const deal = await client(chain).readContract({ address: book, abi: perpDealAbi, functionName: "deals", args: [found] });
+  const row = deal as { long?: string; short?: string; 0?: string; 1?: string };
+  const long = String(row.long ?? row[0] ?? "");
+  const short = String(row.short ?? row[1] ?? "");
+  const other = gate === 1 ? long : short;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(other)) return "rest";
+  try {
+    const used = await client(chain).readContract({
+      address: pool,
+      abi: parseAbi(["function rivalUsed(address) view returns (bool)"]),
+      functionName: "rivalUsed",
+      args: [getAddress(other)],
+    });
+    return used ? "rival" : null;
+  } catch {
+    return null;
+  }
+}
+
+async function tradePerp(chain: GiftChain, from: string, gate: number, need: bigint, hi: bigint, cursor: bigint, pool: Hex): Promise<Hex> {
+  const fault = await perpStampFault(chain, pool, from, hi, gate, need, cursor);
+  if (fault === "side") throw new Error("perp-side");
+  if (fault === "margin") throw new Error("perp-margin");
+  if (fault) throw new Error(fault);
+  const book = getAddress(`0x${hi.toString(16).padStart(40, "0")}`);
+  const found = await scanPerpDeal(chain, book, from, gate, need, cursor);
+  if (typeof found !== "bigint") throw new Error("rest");
   const data = encodeFunctionData({ abi: RED_PACKET_ABI, functionName: "trade", args: [found, 0n] });
   await preflight(chain, from, pool, data);
   const hash = await send(chain, from, pool, data);
@@ -1353,8 +1391,8 @@ async function tradePerp(chain: GiftChain, from: string, gate: number, need: big
 
 const CHECKED_RED = "0x7761ac208268aaeb74761267dec2e23504676028dd92264c2e07663cad7520c9" as Hex;
 const RED_PERP_CODE: Record<GiftChain, Hex> = {
-  bsc: "0xbcf49f6ed15431bc60316cfd16381371ff651eb23d27e3244a69a40d12bd857a",
-  xlayer: "0x02f01c1b0db05a210053e4c1d8bb7b7509753a44ce09f0b95741becedb0d561d",
+  bsc: "0x872cc51f82908fab675ce8fd15a4ba50076beffe02f29274ac93299cd4c8b54f",
+  xlayer: "0x46cf07e14b7413a445d853044a6fe0548c192a74791adfed042932bb470318ba",
 };
 const RED_RUNTIME: Record<GiftChain, Hex> = {
   xlayer: "0x9f6a07ce7e33186652a2ace00d89929db9efa8eb5d2a0de7e70c67b981e2e186",

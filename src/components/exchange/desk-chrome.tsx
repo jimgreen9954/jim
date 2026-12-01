@@ -43,6 +43,24 @@ type Row = {
 
 const ROWS: Row[] = [
   {
+    id: "bembnb",
+    view: { kind: "pancake", pair: "bembnb" },
+    symbol: "BEM-BNB",
+    kind: "spot",
+    tag: "现货",
+    where: "Pancake · BSC",
+    pin: true,
+  },
+  {
+    id: "bemokb",
+    view: { kind: "pancake", pair: "bemokb" },
+    symbol: "BEM-OKB",
+    kind: "spot",
+    tag: "现货",
+    where: "Uniswap · X Layer",
+    pin: true,
+  },
+  {
     id: "bemspot",
     view: { kind: "pancake", pair: "bem" },
     symbol: "BEM-USDT",
@@ -216,24 +234,6 @@ const ROWS: Row[] = [
     pin: true,
     lev: marketLev("fab"),
     find: "FAB FabX",
-  },
-  {
-    id: "bembnb",
-    view: { kind: "pancake", pair: "bembnb" },
-    symbol: "BEM-BNB",
-    kind: "spot",
-    tag: "现货",
-    where: "Pancake · BSC",
-    pin: false,
-  },
-  {
-    id: "bemokb",
-    view: { kind: "pancake", pair: "bemokb" },
-    symbol: "BEM-OKB",
-    kind: "spot",
-    tag: "现货",
-    where: "Uniswap · X Layer",
-    pin: false,
   },
   {
     id: "upbnb",
