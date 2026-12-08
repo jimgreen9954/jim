@@ -23,6 +23,7 @@ import {
   upSellData,
   upUsdtBuyData,
 } from "@/lib/up-official";
+import { quoteTaiPoolSell, quoteTaiPoolUsdt } from "@/lib/tai-official";
 
 export const BSC = {
   chainId: 56,
@@ -49,6 +50,7 @@ export const BSC = {
   zecPool: "0x6701B287c8170D6c290C6f4Ef426782bD61Ae310" as const,
   zecFee: 500,
   up: "0xEd99445d72787Adb627cD8588586984DF548CD2F" as const,
+  tai: "0x60A764cc6d9242f272C5605BCF036Fc6A3F2EFbe" as const,
   upWbnb: "0x364d573106Ff27F3e394BA2377E9b915Cf56Ba6A" as const,
   upBemPool: "0x520e6B284e02f130EDB718dd90B5B4E025d5ca26" as const,
   upBemFee: 2500,
@@ -1304,4 +1306,18 @@ export async function swapUpUsdtSpot(from: string, side: "buy" | "sell", amount:
     }],
   });
   return sendGranted(from, BSC.bem, BSC.router, bemGot, BSC.router, toUsdt);
+}
+
+/** TAI priced through the inner pool. A sell continues BEM into USDT. */
+export async function quoteTaiUsdt(side: "buy" | "sell", amountIn: bigint): Promise<bigint> {
+  if (amountIn <= 0n) throw new Error("nopool");
+  if (side === "buy") {
+    const row = await quoteTaiPoolUsdt(amountIn);
+    if (row.net <= 0n) throw new Error("nopool");
+    return row.net;
+  }
+  const bem = await quoteTaiPoolSell(amountIn);
+  const out = await quoteExact(BSC.bem, BSC.usdt, bem, BSC.fee);
+  if (out <= 0n) throw new Error("nopool");
+  return out;
 }

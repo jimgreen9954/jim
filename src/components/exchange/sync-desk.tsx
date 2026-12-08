@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { fundBookInsurance, HALF_BOOK_CAP, lowerBookCap, syncBookState, type SyncBookState } from "@/lib/perp";
+import { fundTaiBook, readTaiBook } from "@/lib/tai-book";
 
-const COINS = ["up", "tape", "fab"] as const;
+const COINS = ["up", "tape", "fab", "tai"] as const;
+type CoinId = (typeof COINS)[number];
 
 function whole(n: bigint, decimals: number): string {
   const base = 10n ** BigInt(decimals);
@@ -20,7 +22,7 @@ function say(err: unknown, zh: boolean): string {
 }
 
 export function SyncDesk({ zh }: { zh: boolean }) {
-  const [coin, setCoin] = useState<(typeof COINS)[number]>("up");
+  const [coin, setCoin] = useState<CoinId>("up");
   const [row, setRow] = useState<SyncBookState | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
@@ -32,7 +34,10 @@ export function SyncDesk({ zh }: { zh: boolean }) {
     if (!fundOpen) return;
     let dead = false;
     const pull = () => {
-      syncBookState(coin)
+      const job = coin === "tai"
+        ? readTaiBook().then((next) => ({ ...next, samples: null, guard: null, steps: null }))
+        : syncBookState(coin);
+      job
         .then((next) => {
           if (!dead) setRow(next);
         })
@@ -65,7 +70,7 @@ export function SyncDesk({ zh }: { zh: boolean }) {
       .finally(() => setBusy(false));
   };
 
-  const unit = coin === "up" ? "USDT" : "USDT0";
+  const unit = coin === "tape" || coin === "fab" ? "USDT0" : "USDT";
   const cap = row ? whole(row.cap, row.decimals) : "—";
   const backed = row ? whole(row.backed, row.decimals) : "—";
   const open = row ? whole(row.openNotional, row.decimals) : "—";
@@ -117,13 +122,13 @@ export function SyncDesk({ zh }: { zh: boolean }) {
             <div className="mt-2 grid gap-2 text-xs leading-5 text-ink/70">
               <p>
                 {zh
-                  ? "这是 UP、TAPE、FAB 交易合约的公共保险金，不是跟单金库的份额。存进去没有份额，也不能取回。"
-                  : "This is the shared insurance of the UP, TAPE and FAB books. It is not a copy-vault share. A deposit mints no shares and cannot be withdrawn."}
+                  ? "这是 UP、TAPE、FAB、TAI 交易合约的公共保险金，不是跟单金库的份额。存进去没有份额，也不能取回。TAI 用 BSC 的 USDT。现在保险金是 0，打进去之前开不了仓。"
+                  : "This is the shared insurance of the UP, TAPE, FAB and TAI books. It is not a copy-vault share. A deposit mints no shares and cannot be withdrawn. TAI uses BSC USDT. Insurance is 0, so opens wait until it is funded."}
               </p>
               <p>
                 {zh
-                  ? `钱进当前选中的这一本，三本互不相通。全体可开名义是上限和保险金 × 20 里较小的那个。1 ${unit} 保险金，这一本全体只能开 20 ${unit} 名义。一个人一个方向最多是整本上限的五分之一。保险金不够时先被上面的额度卡住。多签上限现在如果高于库存的一半，可以用下面的按钮调低。调高要等 1 天。`
-                  : `The payment enters only the selected book. The three books are separate. Open notional is the smaller of the cap and insurance × 20. One ${unit} of insurance lets the whole book open 20 ${unit} of notional. One address on one side stops at one fifth of the cap, or sooner when insurance is tighter. If the multisig cap is above half the pool, the button below lowers it. A raise waits one day.`}
+                  ? `钱进当前选中的这一本，四本互不相通。全体可开名义是上限和保险金 × 20 里较小的那个。1 ${unit} 保险金，这一本全体只能开 20 ${unit} 名义。一个人一个方向最多是整本上限的五分之一。`
+                  : `The payment enters only the selected book. The four books are separate. Open notional is the smaller of the cap and insurance × 20. One ${unit} of insurance lets the whole book open 20 ${unit} of notional. One address on one side stops at one fifth of the cap.`}
               </p>
               <p>
                 {zh
@@ -144,7 +149,7 @@ export function SyncDesk({ zh }: { zh: boolean }) {
               type="button"
               disabled={busy}
               className="min-h-11 border border-gold px-3 text-xs disabled:opacity-40"
-              onClick={() => run(() => fundBookInsurance(coin, 1), zh ? "已存 1。拿不回来。" : "Deposited 1. It cannot be withdrawn.")}
+              onClick={() => run(() => (coin === "tai" ? fundTaiBook(1) : fundBookInsurance(coin, 1)), zh ? "已存 1。拿不回来。" : "Deposited 1. It cannot be withdrawn.")}
             >
               {zh ? "存入 1" : "Deposit 1"}
             </button>
@@ -152,7 +157,7 @@ export function SyncDesk({ zh }: { zh: boolean }) {
               type="button"
               disabled={busy}
               className="min-h-11 border border-gold px-3 text-xs disabled:opacity-40"
-              onClick={() => run(() => fundBookInsurance(coin, 25), zh ? "已存 25。拿不回来。" : "Deposited 25. It cannot be withdrawn.")}
+              onClick={() => run(() => (coin === "tai" ? fundTaiBook(25) : fundBookInsurance(coin, 25)), zh ? "已存 25。拿不回来。" : "Deposited 25. It cannot be withdrawn.")}
             >
               {zh ? "存入 25" : "Deposit 25"}
             </button>
@@ -160,11 +165,11 @@ export function SyncDesk({ zh }: { zh: boolean }) {
               type="button"
               disabled={busy}
               className="min-h-11 bg-ink px-3 text-xs text-paper disabled:opacity-40"
-              onClick={() => run(() => fundBookInsurance(coin, 50), zh ? "已存 50。拿不回来。" : "Deposited 50. It cannot be withdrawn.")}
+              onClick={() => run(() => (coin === "tai" ? fundTaiBook(50) : fundBookInsurance(coin, 50)), zh ? "已存 50。拿不回来。" : "Deposited 50. It cannot be withdrawn.")}
             >
               {zh ? "存入 50" : "Deposit 50"}
             </button>
-            {row && row.cap > HALF_BOOK_CAP[coin] ? (
+            {row && coin !== "tai" && row.cap > HALF_BOOK_CAP[coin] ? (
               <button
                 type="button"
                 disabled={busy}

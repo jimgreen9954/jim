@@ -9,6 +9,8 @@ import {
   connectBsc,
   ERC_BOOKS,
   ercPrice,
+  quoteTaiUsdt,
+  quoteUpUsdt,
   readAsset,
   readBalances,
   type ErcKey,
@@ -342,7 +344,7 @@ export function AccountCenter({ giftOpen = false }: { giftOpen?: boolean }) {
     const load = async () => {
       const mine = ++flight;
       const keys = Object.keys(ERC_BOOKS) as ErcKey[];
-      const [bal, purse, bemRaw, bnbRaw, okbRaw, ercBal, pool, mark] = await Promise.all([
+      const [bal, purse, bemRaw, bnbRaw, okbRaw, ercBal, pool, mark, upRaw, taiRaw, upPx, taiPx] = await Promise.all([
         readBalances(account).catch(() => null),
         readOkbPurse(account).catch(() => null),
         bemPrice().catch(() => ""),
@@ -351,6 +353,10 @@ export function AccountCenter({ giftOpen = false }: { giftOpen?: boolean }) {
         Promise.all(keys.map((key) => readAsset(account, ERC_BOOKS[key].token).catch(() => 0n))),
         readTapePool(account).catch(() => null),
         readOpenBook().catch(() => null),
+        readAsset(account, BSC.up).catch(() => 0n),
+        readAsset(account, BSC.tai).catch(() => 0n),
+        quoteUpUsdt("sell", 10n ** 18n).then((out) => Number(formatUnits(out, 18))).catch(() => 0),
+        quoteTaiUsdt("sell", 10n ** 18n).then((out) => Number(formatUnits(out, 18))).catch(() => 0),
       ]);
       if (dead || mine !== flight) return;
       const bnbUsd = num(bnbRaw);
@@ -398,6 +404,30 @@ export function AccountCenter({ giftOpen = false }: { giftOpen?: boolean }) {
           raw: bal.bem,
         });
       }
+      add({
+        key: "up",
+        name: "UP",
+        qty: qtyOf(upRaw, 18, 4),
+        px: upPx > 0 ? `${upPx.toFixed(4)} USDT` : "—",
+        usd: Number(formatUnits(upRaw, 18)) * upPx,
+        chain: "bsc",
+        kind: "erc20",
+        token: BSC.up,
+        decimals: 18,
+        raw: upRaw,
+      });
+      add({
+        key: "tai",
+        name: "TAI",
+        qty: qtyOf(taiRaw, 18, 4),
+        px: taiPx > 0 ? `${taiPx.toFixed(6)} USDT` : "—",
+        usd: Number(formatUnits(taiRaw, 18)) * taiPx,
+        chain: "bsc",
+        kind: "erc20",
+        token: BSC.tai,
+        decimals: 18,
+        raw: taiRaw,
+      });
       if (purse) {
         add({
           key: "okb",
