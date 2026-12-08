@@ -16,3 +16,6 @@ screenshots
 data
 deweb-dist
 
+
+.node_modules.tmp*
+node_modules
