@@ -22,6 +22,8 @@ import {
   quoteUpBem,
   quoteUpBnb,
   quoteUpUsdt,
+  quoteTaiBem,
+  quoteTaiUsdt,
   readAsset,
   readBalances,
   recentPrints,
@@ -33,6 +35,8 @@ import {
   swapUpBemSpot,
   swapUpBnbSpot,
   swapUpUsdtSpot,
+  swapTaiBemSpot,
+  swapTaiUsdtSpot,
   swapWithBnb,
   quoteWithBnb,
   tokenCap,
@@ -44,9 +48,10 @@ import {
   type PoolPrint,
 } from "@/lib/bsc";
 import { UpRelease, UpSpotNotice } from "@/components/exchange/up-notice";
+import { TaiRelease, TaiSpotNotice } from "@/components/exchange/tai-notice";
 import { tradeStepText } from "@/lib/trade-step";
 import { STOCK_KEYS, STOCKS, type StockKey } from "@/lib/stocks";
-import { getCoinCandles, getSpotCandles } from "@/lib/candles";
+import { getCoinCandles, getSpotCandles, getTaiCandles } from "@/lib/candles";
 import type { Candle } from "@/lib/bem-ohlcv";
 import type { SpotFrame } from "@/lib/spot-ohlcv";
 import {
@@ -73,10 +78,16 @@ import { CoinMark } from "@/components/exchange/coin-mark";
 import { PairChevron } from "@/components/exchange/pair-chevron";
 import type { DeskView } from "@/components/exchange/desk-chrome";
 import { LpPanel } from "@/components/exchange/lp-desk";
+import { pullPoolDepth, type DepthRow } from "@/lib/pool-depth";
 import { useFeeLock } from "@/lib/fee-lock";
+import { taiAssetOf, taiGraduated } from "@/lib/tai-official";
 import { SideRail } from "@/components/exchange/side-rail";
 
-type SpotPairId = "bem" | "bembnb" | "bemokb" | "fab" | "upbnb" | "upbem" | "upusdt" | "bnb" | "okb" | ErcKey;
+type SpotPairId = "bem" | "bembnb" | "bemokb" | "fab" | "upbnb" | "upbem" | "upusdt" | "taibem" | "taiusdt" | "bnb" | "okb" | ErcKey;
+
+function isTai(pair: string) {
+  return pair === "taibem" || pair === "taiusdt";
+}
 
 function nativeSpot(pair: string): { base: string; quote: string; baseDec: number; quoteDec: number } | null {
   if (pair === "bembnb") return { base: "BEM", quote: "BNB", baseDec: BSC.bemDecimals, quoteDec: 18 };
@@ -85,6 +96,8 @@ function nativeSpot(pair: string): { base: string; quote: string; baseDec: numbe
   if (pair === "upbnb") return { base: "UP", quote: "BNB", baseDec: 18, quoteDec: 18 };
   if (pair === "upbem") return { base: "UP", quote: "BEM", baseDec: 18, quoteDec: BSC.bemDecimals };
   if (pair === "upusdt") return { base: "UP", quote: "USDT", baseDec: 18, quoteDec: 18 };
+  if (pair === "taibem") return { base: "TAI", quote: "BEM", baseDec: 18, quoteDec: BSC.bemDecimals };
+  if (pair === "taiusdt") return { base: "TAI", quote: "USDT", baseDec: 18, quoteDec: 18 };
   return null;
 }
 
@@ -120,7 +133,7 @@ function limitMin(
 ): bigint | undefined {
   const n = Number(qty);
   if (!(px > 0) || !(n > 0) || (nextUnit === "bnb" && nextSide === "buy")) return undefined;
-  if (nextPair === "bembnb" || nextPair === "bemokb" || nextPair === "fab" || nextPair === "upbnb" || nextPair === "upbem" || nextPair === "upusdt") {
+  if (nextPair === "bembnb" || nextPair === "bemokb" || nextPair === "fab" || nextPair === "upbnb" || nextPair === "upbem" || nextPair === "upusdt" || isTai(nextPair)) {
     const nat = nativeSpot(nextPair);
     const raw = nextSide === "buy" ? n / px : n * px;
     if (!nat || !(raw > 0) || !Number.isFinite(raw)) return undefined;
@@ -167,6 +180,7 @@ export function SpotDesk({
   const [pair, setPair] = useState<SpotPairId>("bem");
   const [pairMenu, setPairMenu] = useState(false);
   const [upNotice, setUpNotice] = useState(false);
+  const [taiNotice, setTaiNotice] = useState(false);
   useEffect(() => {
     if (pair === "upusdt" || pair === "upbem" || pair === "upbnb") setUpNotice(true);
   }, [pair]);
@@ -186,6 +200,8 @@ export function SpotDesk({
   const [account, setAccount] = useState<string | null>(currentAccount());
   const [balances, setBalances] = useState<Balances | null>(null);
   const [prints, setPrints] = useState<PoolPrint[]>([]);
+  const [depth, setDepth] = useState<{ bids: DepthRow[]; asks: DepthRow[] }>({ bids: [], asks: [] });
+  const [bookTab, setBookTab] = useState<"depth" | "tape">("depth");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [bad, setBad] = useState(false);
@@ -195,6 +211,8 @@ export function SpotDesk({
   const [okbBal, setOkbBal] = useState<{ okb: bigint; usdt: bigint } | null>(null);
   const [xBem, setXBem] = useState<bigint | null>(null);
   const [assetBal, setAssetBal] = useState<bigint | null>(null);
+  const [taiCredit, setTaiCredit] = useState(0n);
+  const [taiLive, setTaiLive] = useState(false);
   const [frame, setFrame] = useState<SpotFrame>("1h");
   const [bars, setBars] = useState<Candle[]>([]);
   const [supply, setSupply] = useState<number | null>(null);
@@ -257,6 +275,10 @@ export function SpotDesk({
                 ? async () => pretty(await quoteUpBem("sell", 10n ** 18n), BSC.bemDecimals, 6)
                 : pair === "upusdt"
                   ? async () => pretty(await quoteUpUsdt("sell", 10n ** 18n), 18, 6)
+                : pair === "taibem"
+                  ? async () => pretty(await quoteTaiBem("sell", 10n ** 18n), BSC.bemDecimals, 6)
+                : pair === "taiusdt"
+                  ? async () => pretty(await quoteTaiUsdt("sell", 10n ** 18n), 18, 6)
             : pair === "bnb"
               ? bnbPrice
               : pair === "okb"
@@ -269,7 +291,7 @@ export function SpotDesk({
           if (!dead) setPrice(text);
         })
         .catch(() => undefined);
-      if (pair === "bembnb" || pair === "bemokb" || pair === "fab" || pair === "upbnb" || pair === "upbem" || pair === "upusdt") {
+      if (pair === "bembnb" || pair === "bemokb" || pair === "fab" || pair === "upbnb" || pair === "upbem" || pair === "upusdt" || isTai(pair)) {
         if (!dead) setPrints([]);
       } else {
         const printsOf = pair === "okb" ? okbPrints() : recentPrints(pair);
@@ -306,12 +328,26 @@ export function SpotDesk({
             if (!dead) setBalances(next);
           })
           .catch(() => undefined);
-        if (isErcKey(pair) || pair === "upbnb" || pair === "upbem" || pair === "upusdt") {
-          readAsset(who, pair === "upbnb" || pair === "upbem" || pair === "upusdt" ? BSC.up : ERC_BOOKS[pair].token)
+        if (isErcKey(pair) || pair === "upbnb" || pair === "upbem" || pair === "upusdt" || isTai(pair)) {
+          readAsset(who, pair === "upbnb" || pair === "upbem" || pair === "upusdt" ? BSC.up : isTai(pair) ? BSC.tai : ERC_BOOKS[pair].token)
             .then((next) => {
               if (!dead) setAssetBal(next);
             })
             .catch(() => undefined);
+        }
+        if (isTai(pair)) {
+          taiAssetOf(who as `0x${string}`)
+            .then((next) => {
+              if (!dead) setTaiCredit(next);
+            })
+            .catch(() => undefined);
+          taiGraduated()
+            .then((next) => {
+              if (!dead) setTaiLive(next);
+            })
+            .catch(() => undefined);
+        } else if (!dead) {
+          setTaiCredit(0n);
         }
       }
     };
@@ -322,6 +358,25 @@ export function SpotDesk({
       window.clearInterval(timer);
     };
   }, [account, hash, pair]);
+
+  useEffect(() => {
+    let dead = false;
+    const load = () => {
+      pullPoolDepth(pair)
+        .then((next) => {
+          if (!dead) setDepth(next);
+        })
+        .catch(() => {
+          if (!dead) setDepth({ bids: [], asks: [] });
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 15_000);
+    return () => {
+      dead = true;
+      window.clearInterval(timer);
+    };
+  }, [pair]);
 
   useEffect(() => {
     let dead = false;
@@ -343,6 +398,16 @@ export function SpotDesk({
         .catch(() => {
           if (!dead) setBars([]);
         });
+      return () => {
+        dead = true;
+      };
+    }
+    if (isTai(pair)) {
+      getTaiCandles({ data: { pair: pair === "taibem" ? "bem" : "usdt", frame } })
+        .then((rows) => {
+          if (!dead && rows.length) setBars(rows);
+        })
+        .catch(() => undefined);
       return () => {
         dead = true;
       };
@@ -371,7 +436,7 @@ export function SpotDesk({
         ? xCap("0x60e62Efa9405d6873C5deaBD4E6CC91c25363952")
         : pair === "okb"
           ? xCap(OKB.wokb)
-          : tokenCap(pair === "bnb" ? BSC.wbnb : pair === "upbnb" || pair === "upbem" || pair === "upusdt" ? BSC.up : pair === "bembnb" || !listed ? BSC.bem : listed);
+          : tokenCap(pair === "bnb" ? BSC.wbnb : pair === "upbnb" || pair === "upbem" || pair === "upusdt" ? BSC.up : isTai(pair) ? BSC.tai : pair === "bembnb" || !listed ? BSC.bem : listed);
     job
       .then((n) => {
         if (!dead) setSupply(n || null);
@@ -412,7 +477,11 @@ export function SpotDesk({
                   ? quoteUpUsdt(side, swapIn)
                   : pair === "upbem"
                     ? quoteUpBem(side, swapIn)
-                    : quoteUpBem(side, swapIn);
+                    : pair === "taiusdt"
+                      ? quoteTaiUsdt(side, swapIn)
+                      : pair === "taibem"
+                        ? quoteTaiBem(side, swapIn)
+                        : quoteUpBem(side, swapIn);
         quoted
           .then((value) => {
             if (dead) return;
@@ -607,14 +676,26 @@ export function SpotDesk({
               ? "这个钱包的 BEM 不够。"
               : pair === "upbnb" || pair === "upbem" || pair === "upusdt"
                 ? "这个钱包的 UP 不够。"
-                : "这个钱包的 BEM 不够。"
+                : pair === "taibem" && side === "buy"
+                  ? "这个钱包的 BEM 不够。"
+                  : pair === "taiusdt" && side === "buy"
+                    ? "这个钱包的 USDT 不够。"
+                    : isTai(pair)
+                      ? "这个钱包的 TAI 不够。"
+                      : "这个钱包的 BEM 不够。"
           : pair === "upusdt" && side === "buy"
             ? "This wallet does not have enough USDT."
             : pair === "upbem" && side === "buy"
               ? "This wallet does not have enough BEM."
               : pair === "upbnb" || pair === "upbem" || pair === "upusdt"
                 ? "This wallet does not have enough UP."
-                : pair === "fab" && side === "buy"
+                : pair === "taibem" && side === "buy"
+                  ? "This wallet does not have enough BEM."
+                  : pair === "taiusdt" && side === "buy"
+                    ? "This wallet does not have enough USDT."
+                    : isTai(pair)
+                      ? "This wallet does not have enough TAI."
+                      : pair === "fab" && side === "buy"
                   ? "This wallet does not have enough BEM."
                   : pair === "fab"
                     ? "This wallet does not have enough FAB."
@@ -624,6 +705,18 @@ export function SpotDesk({
       setNote(lang === "zh" ? "池子报不出价，没有发出去。" : "The pool did not quote. Nothing was sent.");
     else if (message === "decimals")
       setNote(lang === "zh" ? "小数位超过这个币的精度，没有发出去。" : "Too many decimal places for this token. Nothing was sent.");
+    else if (/0xd66173a5|NotGraduated/i.test(message))
+      setNote(
+        lang === "zh"
+          ? "池子还没毕业。钱包里的 TAI 存不进去，也领不出来。能卖的是池子里已经记上的那一笔，点卖出。"
+          : "The pool has not graduated. Wallet TAI cannot be deposited or claimed. Sell the amount already credited in the pool.",
+      );
+    else if (/0x24f21b15|InsufficientAsset/i.test(message) || message === "tai-held")
+      setNote(
+        lang === "zh"
+          ? "池子里可卖的 TAI 不够这一笔。点 100% 再卖。钱包里的 TAI 要等池子毕业才能存进去卖。"
+          : "The pool does not have that much TAI credited. Tap 100%. Wallet TAI cannot be deposited until the pool graduates.",
+      );
     else if (message === "amount") setNote(c.pay);
     else setNote(message || c.walletReject);
     setBad(true);
@@ -730,6 +823,16 @@ export function SpotDesk({
       markDeskFill("bsc", from, "spot", Number(nextAmount) || 0, "upusdt");
       return tx;
     }
+    if (nextPair === "taibem") {
+      const tx = await swapTaiBemSpot(from, nextSide, nextAmount);
+      markDeskFill("bsc", from, "spot", Number(nextAmount) || 0, "taibem");
+      return tx;
+    }
+    if (nextPair === "taiusdt") {
+      const tx = await swapTaiUsdtSpot(from, nextSide, nextAmount);
+      markDeskFill("bsc", from, "spot", Number(nextAmount) || 0, "taiusdt");
+      return tx;
+    }
     const paying = nextPair !== "okb" && nextPair !== "bnb" && nextUnit === "bnb";
     const listed = isErcKey(nextPair) ? ERC_BOOKS[nextPair] : null;
     const tx =
@@ -759,6 +862,13 @@ export function SpotDesk({
 
   const max = (pct: number) => {
     const nat = nativeSpot(pair);
+    const taiForSale = taiLive ? (assetBal ?? 0n) + taiCredit : taiCredit;
+    if (isTai(pair)) {
+      if (!nat || !balances || (side === "sell" && assetBal == null && taiCredit <= 0n)) return;
+      const raw = side === "buy" ? (pair === "taibem" ? balances.bem : balances.usdt) : taiForSale;
+      setAmount(sized(raw, side === "buy" ? nat.quoteDec : nat.baseDec, pct));
+      return;
+    }
     if (pair === "upbnb" || pair === "upbem" || pair === "upusdt") {
       if (!nat || !balances || (side === "sell" && assetBal == null)) return;
       const raw =
@@ -838,9 +948,12 @@ export function SpotDesk({
   };
 
   const nat = nativeSpot(pair);
+  const taiForSale = taiLive ? (assetBal ?? 0n) + taiCredit : taiCredit;
   const sellRaw =
     pair === "upbnb" || pair === "upbem" || pair === "upusdt"
       ? (assetBal ?? 0n)
+      : isTai(pair)
+        ? taiForSale
       : pair === "bemokb"
       ? (xBem ?? 0n)
       : pair === "bembnb"
@@ -863,6 +976,10 @@ export function SpotDesk({
       : pair === "upbem"
         ? (balances?.bem ?? 0n)
         : pair === "upusdt"
+          ? (balances?.usdt ?? 0n)
+        : pair === "taibem"
+          ? (balances?.bem ?? 0n)
+        : pair === "taiusdt"
           ? (balances?.usdt ?? 0n)
         : pair === "bemokb"
           ? (okbBal?.okb ?? 0n)
@@ -892,6 +1009,14 @@ export function SpotDesk({
           ? side === "buy"
             ? (balances?.usdt ?? 0n)
             : (assetBal ?? 0n)
+        : pair === "taibem"
+          ? side === "buy"
+            ? (balances?.bem ?? 0n)
+            : taiForSale
+        : pair === "taiusdt"
+          ? side === "buy"
+            ? (balances?.usdt ?? 0n)
+            : taiForSale
         : pair === "bemokb"
       ? side === "buy"
         ? okbBal && okbBal.okb > OKB.gasReserve
@@ -985,7 +1110,7 @@ export function SpotDesk({
         ? Boolean(balances)
         : pair === "okb"
           ? Boolean(okbBal)
-          : isErcKey(pair)
+          : isErcKey(pair) || isTai(pair) || pair === "upbnb" || pair === "upbem" || pair === "upusdt"
             ? side === "sell"
               ? assetBal != null
               : Boolean(balances)
@@ -1099,7 +1224,7 @@ export function SpotDesk({
             onClick={() => setPairMenu((on) => !on)}
             className="flex min-w-0 items-center gap-2"
           >
-            <CoinMark id={pair === "bembnb" || pair === "bemokb" ? "bem" : pair === "upbnb" || pair === "upbem" || pair === "upusdt" ? "up" : pair} />
+            <CoinMark id={pair === "bembnb" || pair === "bemokb" ? "bem" : pair === "upbnb" || pair === "upbem" || pair === "upusdt" ? "up" : isTai(pair) ? "tai" : pair} />
             <span className="truncate text-lg font-medium tracking-tight">{base}/{quoteSym}</span>
             <PairChevron up={pairMenu} />
             <span className="lev-chip shrink-0 rounded px-1.5 py-0.5 text-[11px]">
@@ -1113,6 +1238,8 @@ export function SpotDesk({
                 [
                   ["bembnb", "BEM/BNB"],
                   ["bemokb", "BEM/OKB"],
+                  ["taiusdt", "TAI/USDT"],
+                  ["taibem", "TAI/BEM"],
                   ["bem", "BEM/USDT"],
                   ["upusdt", "UP/USDT"],
                   ["upbem", "UP/BEM"],
@@ -1272,8 +1399,28 @@ export function SpotDesk({
               </div>
               <div className="ph-book order-3 min-w-0 border-t border-gold xl:order-2 xl:border-t-0 xl:border-l">
                 <div className="flex h-9 items-center gap-3 border-b border-gold px-3 text-xs">
-                  <span className="tab-on">{lang === "zh" ? "最新成交" : "Trades"}</span>
+                  <button type="button" onClick={() => setBookTab("depth")} className={bookTab === "depth" ? "tab-on" : "text-ink/45"}>
+                    {lang === "zh" ? "深度" : "Depth"}
+                  </button>
+                  <button type="button" onClick={() => setBookTab("tape")} className={bookTab === "tape" ? "tab-on" : "text-ink/45"}>
+                    {lang === "zh" ? "最新成交" : "Trades"}
+                  </button>
                 </div>
+                {bookTab === "depth" ? (
+                  <PoolBook
+                    zh={lang === "zh"}
+                    asks={depth.asks}
+                    bids={depth.bids}
+                    mid={midN}
+                    onPick={(px, nextSide) => {
+                      setMode("limit");
+                      setSide(nextSide);
+                      setLimitPx(px >= 1 ? px.toFixed(4) : px.toFixed(6));
+                      setPhone("ticket");
+                    }}
+                  />
+                ) : (
+                  <>
                 <div className="spot-book px-2 py-1 text-[10px] text-ink/40">
                   <span>{lang === "zh" ? "价格" : "Price"}</span>
                   <span className="text-right">{base}</span>
@@ -1322,6 +1469,8 @@ export function SpotDesk({
                     </button>
                   ))}
                 </div>
+                  </>
+                )}
               </div>
               <div className="ph-ticket relative order-2 border-t border-gold p-3 xl:order-3 xl:border-t-0 xl:border-l">
                 <div className="grid grid-cols-2 gap-1">
@@ -1385,6 +1534,18 @@ export function SpotDesk({
                       {lang === "zh" ? "官方池：30% 到账，70% 在 25 天内领取" : "Official pool: 30% now, 70% over 25 days"}
                     </button>
                     <UpSpotNotice zh={lang === "zh"} open={upNotice} onClose={() => setUpNotice(false)} />
+                  </>
+                ) : isTai(pair) ? (
+                  <>
+                    <TaiRelease zh={lang === "zh"} account={account} />
+                    <button
+                      type="button"
+                      className="mt-2 h-8 w-full border border-gold/40 text-xs text-ink/70"
+                      onClick={() => setTaiNotice(true)}
+                    >
+                      {lang === "zh" ? "说明" : "Rules"}
+                    </button>
+                    <TaiSpotNotice zh={lang === "zh"} open={taiNotice} onClose={() => setTaiNotice(false)} />
                   </>
                 ) : null}
                 {pair !== "okb" && pair !== "bnb" && !nativeSpot(pair) ? (
@@ -1556,5 +1717,99 @@ export function SpotDesk({
         )}
       </section>
     </SideRail>
+  );
+}
+
+function bookPx(n: number): string {
+  if (!(n > 0) || !Number.isFinite(n)) return "—";
+  if (n >= 1000) return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  if (n >= 1) return n.toLocaleString("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  return n.toPrecision(4);
+}
+
+function bookSz(n: number): string {
+  if (!(n > 0)) return "—";
+  if (n >= 1000) return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+}
+
+function PoolBook({
+  zh,
+  asks,
+  bids,
+  mid,
+  onPick,
+}: {
+  zh: boolean;
+  asks: DepthRow[];
+  bids: DepthRow[];
+  mid: number;
+  onPick: (px: number, side: "buy" | "sell") => void;
+}) {
+  const askQuote = new Array<number>(asks.length);
+  let askRun = 0;
+  for (let i = asks.length - 1; i >= 0; i--) {
+    askRun += asks[i].quote;
+    askQuote[i] = askRun;
+  }
+  const bidQuote = new Array<number>(bids.length);
+  let bidRun = 0;
+  for (let i = 0; i < bids.length; i++) {
+    bidRun += bids[i].quote;
+    bidQuote[i] = bidRun;
+  }
+  const maxAsk = Math.max(askQuote[0] ?? 0, 0.0001);
+  const maxBid = Math.max(bidQuote[bids.length - 1] ?? 0, 0.0001);
+  const bestAsk = asks[asks.length - 1]?.px ?? 0;
+  const bestBid = bids[0]?.px ?? 0;
+  const spread = bestAsk > 0 && bestBid > 0 ? bestAsk - bestBid : 0;
+  return (
+    <>
+      <p className="px-2 pt-1 text-[10px] text-ink/40">{zh ? "按这个池子当时的报价。不是别人挂着的单。" : "Quoted from this pool. Not resting orders."}</p>
+      <div className="spot-book px-2 py-1 text-[10px] text-ink/40">
+        <span>{zh ? "价格" : "Price"}</span>
+        <span className="text-right">{zh ? "数量" : "Size"}</span>
+        <span className="text-right">{zh ? "合计" : "Total"}</span>
+      </div>
+      <div className="book-scroll max-h-[28rem] overflow-auto">
+        {asks.length + bids.length === 0 ? (
+          <p className="px-2 py-6 text-center text-xs text-ink/45">{zh ? "这个池子还没报出深度。" : "This pool has not quoted a book yet."}</p>
+        ) : null}
+        {asks.map((row, index) => (
+          <button
+            key={`da-${index}`}
+            type="button"
+            onClick={() => onPick(row.px, "buy")}
+            className="spot-book relative w-full overflow-hidden px-2 py-[3px] text-left font-mono text-[12px]"
+          >
+            <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 bg-sell/15" style={{ width: `${Math.min(100, ((askQuote[index] ?? 0) / maxAsk) * 100)}%` }} />
+            <span className="relative text-sell">{bookPx(row.px)}</span>
+            <span className="relative text-right text-ink/80">{bookSz(row.size)}</span>
+            <span className="relative text-right text-ink/45">{bookPx(askQuote[index] ?? 0)}</span>
+          </button>
+        ))}
+        <p className="border-y border-gold/30 px-2 py-1 font-mono text-sm">
+          {bookPx(mid)}
+          {spread > 0 && mid > 0 ? (
+            <span className="ml-2 text-[11px] text-ink/40">
+              {bookPx(spread)} · {((spread / mid) * 100).toFixed(3)}%
+            </span>
+          ) : null}
+        </p>
+        {bids.map((row, index) => (
+          <button
+            key={`db-${index}`}
+            type="button"
+            onClick={() => onPick(row.px, "sell")}
+            className="spot-book relative w-full overflow-hidden px-2 py-[3px] text-left font-mono text-[12px]"
+          >
+            <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 bg-up/15" style={{ width: `${Math.min(100, ((bidQuote[index] ?? 0) / maxBid) * 100)}%` }} />
+            <span className="relative text-up">{bookPx(row.px)}</span>
+            <span className="relative text-right text-ink/80">{bookSz(row.size)}</span>
+            <span className="relative text-right text-ink/45">{bookPx(bidQuote[index] ?? 0)}</span>
+          </button>
+        ))}
+      </div>
+    </>
   );
 }

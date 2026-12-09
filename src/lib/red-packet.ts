@@ -25,12 +25,16 @@ import { RED_PERP_BYTECODE } from "@/lib/red-perp-artifact";
 import { RED_PACKET_ABI, RED_PACKET_BYTECODE } from "@/lib/red-packet-artifact";
 import { RED_OPEN_ABI, RED_OPEN_BYTECODE } from "@/lib/red-packet-open-artifact";
 import { RED_NEXT_ABI, RED_NEXT_BYTECODE } from "@/lib/red-packet-next-artifact";
+import { RED_TAI_NEXT_BYTECODE } from "@/lib/red-next-tai-artifact";
+import { RED_TAI_PERP_BYTECODE } from "@/lib/red-perp-tai-artifact";
 import { RED_BOOTH_ABI, RED_BOOTH_BYTECODE } from "@/lib/red-booth-artifact";
 import { RED_STAMP_BYTECODE } from "@/lib/red-stamp-artifact";
 import { STOCKS } from "@/lib/stocks";
 import { TAPE_BEM, TAPE_TOKEN, TAPE_USDT } from "@/lib/tape-pool";
 import { OPEN_POOL } from "@/lib/tape-open-swap";
 import { BSC_REBATE, FAB_COIN_BOOK, KNOWN_XPERP, TAPE_COIN_BOOK, UP_COIN_BOOK } from "@/lib/perp";
+import { TAI_TOKEN, quoteTaiPoolSell, quoteTaiPoolUsdt } from "@/lib/tai-official";
+import { TAI_BOOK } from "@/lib/tai-ship";
 import { connectXLayer } from "@/lib/xlayer";
 import { ensureProvider, parseChainId, switchDeskChain } from "@/lib/wallet";
 
@@ -77,6 +81,7 @@ export const GIFT_ASSETS: Record<GiftChain, GiftAsset[]> = {
     { id: "bnb", zh: "BNB", en: "BNB", token: ZERO, decimals: 18 },
     { id: "bem", zh: "BEM", en: "BEM", token: BSC.bem, decimals: 8 },
     { id: "up", zh: "UP现货", en: "UP spot", token: BSC.up, decimals: 18 },
+    { id: "tai", zh: "TAI现货", en: "TAI spot", token: TAI_TOKEN, decimals: 18 },
     { id: "usdt", zh: "USDT", en: "USDT", token: BSC.usdt, decimals: 18 },
     { id: "btc", zh: "比特币", en: "BTC", token: BSC.btcb, decimals: 18 },
     { id: "xau", zh: "黄金", en: "Gold", token: BSC.xaut, decimals: 6 },
@@ -99,6 +104,7 @@ export function giftTasks(chain: GiftChain): GiftAsset[] {
     ...spot,
     { id: "bemperp", zh: "BEM合约", en: "BEM perp", token: BSC_BEM_BOOK, decimals: 18 },
     { id: "upperp", zh: "UP合约", en: "UP perp", token: BSC_UP_BOOK, decimals: 18 },
+    { id: "taiperp", zh: "TAI合约", en: "TAI perp", token: TAI_BOOK, decimals: 18 },
   ];
 }
 
@@ -291,6 +297,14 @@ export function taskLine(
       : verbBuy
         ? `Buy ${got} with ${shown} BNB on UP spot. ${tail}`
         : `Sell ${got} for ${shown} BNB on UP spot. ${tail}`;
+  if (task?.id === "tai")
+    return zh
+      ? verbBuy
+        ? `在 TAI 现货用 ${shown} BNB 买入。马上到账的是一半，另一半按 14 天留在红包合约上。${tail}`
+        : `在 TAI 现货卖出，换回 ${shown} BNB。${tail}`
+      : verbBuy
+        ? `Buy TAI with ${shown} BNB. Half arrives now. The other half vests on the packet for 14 days. ${tail}`
+        : `Sell TAI for ${shown} BNB. ${tail}`;
   if (!verbBuy)
     return zh
       ? `卖出 ${got}，换回 ${shown} ${unit}。${tail}`
@@ -362,6 +376,14 @@ export function claimedHere(lane: GiftLane = "official"): boolean {
   }
 }
 
+function namedRevert(text: string, known: string[]): string | null {
+  const marked = text.match(/reason:\s*([A-Za-z][A-Za-z0-9_]*)/);
+  if (marked && known.includes(marked[1])) return marked[1];
+  const line = text.match(/following reason:\s*[\r\n]+\s*([A-Za-z][A-Za-z0-9_]*)/);
+  if (line && known.includes(line[1])) return line[1];
+  return known.find((item) => text === item || text.includes(`: ${item}`)) ?? null;
+}
+
 async function send(chain: GiftChain, from: string, to: Hex, data: Hex, value = 0n): Promise<Hex> {
   const eth = await ensureProvider();
   const want = chain === "bsc" ? 56 : 196;
@@ -390,8 +412,8 @@ async function send(chain: GiftChain, from: string, to: Hex, data: Hex, value = 
     const text = err instanceof Error ? err.message : "";
     if (/exceeds the balance|insufficient funds|OutOfFunds/i.test(text)) throw new Error("funds");
     if (/rival/i.test(text)) throw new Error("rival");
-    const known = ["deployer", "creator", "amount", "life", "mode", "range", "packets", "dust", "rule", "late", "empty", "day", "cap", "early", "credit", "token", "native", "bot", "pace", "task", "buy", "fee", "pull", "prize", "closed", "begun", "desk", "placed", "rival", "hold", "open", "used", "code"];
-    const hit = known.find((item) => text === item || text.includes(`: ${item}`) || text.includes(`"${item}"`));
+    const known = ["deployer", "creator", "amount", "life", "mode", "range", "packets", "dust", "rule", "late", "empty", "day", "cap", "early", "credit", "token", "native", "bot", "pace", "task", "buy", "fee", "pull", "prize", "closed", "begun", "desk", "placed", "rival", "hold", "open", "used", "code", "begin"];
+    const hit = namedRevert(text, known);
     if (hit) throw new Error(hit);
     throw new Error("net");
   }
@@ -412,8 +434,8 @@ async function preflight(chain: GiftChain, from: string, to: Hex, data: Hex, val
     if (which === "ok" || which === "slow") return;
     const text = which instanceof Error ? which.message : "";
     if (/exceeds the balance|insufficient funds|OutOfFunds/i.test(text)) throw new Error("funds");
-    const known = ["deployer", "creator", "amount", "life", "mode", "range", "packets", "dust", "rule", "late", "empty", "day", "cap", "early", "credit", "token", "native", "bot", "pace", "task", "buy", "fee", "pull", "prize", "closed", "desk", "placed", "owed", "used", "code", "safe", "rival", "hold", "open"];
-    const hit = known.find((item) => text === item || text.includes(`: ${item}`) || text.includes(`"${item}"`));
+    const known = ["deployer", "creator", "amount", "life", "mode", "range", "packets", "dust", "rule", "late", "empty", "day", "cap", "early", "credit", "token", "native", "bot", "pace", "task", "buy", "fee", "pull", "prize", "closed", "desk", "placed", "owed", "used", "code", "safe", "rival", "hold", "open", "begin"];
+    const hit = namedRevert(text, known);
     throw new Error(hit ?? "revert");
   } finally {
     window.clearTimeout(timer);
@@ -475,6 +497,25 @@ const RETIRED_PERP: Record<GiftChain, Hex[]> = {
 /** True once this chain's multisig has allowed the current perp-packet code. */
 export async function stampReady(chain: GiftChain): Promise<boolean> {
   return (await stampStep(chain)) === "allowed";
+}
+
+/** True after the BSC multisig allows the TAI-only perp packet. BEM and UP do not use this hash. */
+export async function taiStampReady(): Promise<boolean> {
+  try {
+    const code = await client("bsc").getBytecode({ address: RED_STAMP });
+    if (!code || code === "0x") return false;
+    return await client("bsc").readContract({ address: RED_STAMP, abi: stampAbi, functionName: "ok", args: [TAI_PERP_CODE] });
+  } catch {
+    return false;
+  }
+}
+
+/** One allow, only from the BSC multisig, only for the TAI perp packet code. */
+export async function allowTaiPerpCode(from: string): Promise<void> {
+  if (from.toLowerCase() !== giftDeployer("bsc").toLowerCase()) throw new Error("safe");
+  const data = encodeFunctionData({ abi: stampAbi, functionName: "allow", args: [TAI_PERP_CODE] });
+  await preflight("bsc", from, RED_STAMP, data);
+  await wait("bsc", await send("bsc", from, RED_STAMP, data));
 }
 
 /** none: not deployed. placed: code is there, this version is not allowed yet. */
@@ -597,7 +638,9 @@ async function perpCode(chain: GiftChain, pool: Hex): Promise<"new" | "old" | "o
   }
   const code = await client(chain).getBytecode({ address: pool });
   if (!code || code === "0x") return "old";
-  return keccak256(code) === RED_PERP_CODE[chain] ? "new" : "old";
+  const hash = keccak256(code);
+  if (hash === RED_PERP_CODE[chain] || hash === TAI_PERP_CODE) return "new";
+  return "old";
 }
 
 function nextInit(chain: GiftChain): Hex {
@@ -632,6 +675,15 @@ export function deskInit(): Hex {
 function perpInit(chain: GiftChain): Hex {
   const args = encodeAbiParameters([{ type: "address" }], [giftDeployer(chain)]);
   return `${RED_PERP_BYTECODE}${args.slice(2)}` as Hex;
+}
+
+function taiPerpInit(): Hex {
+  const args = encodeAbiParameters([{ type: "address" }], [giftDeployer("bsc")]);
+  return `${RED_TAI_PERP_BYTECODE}${args.slice(2)}` as Hex;
+}
+
+function taiSpotInit(): Hex {
+  return `${RED_TAI_NEXT_BYTECODE}${nextInit("bsc").slice(RED_NEXT_BYTECODE.length)}` as Hex;
 }
 
 const RED_DESK_LIVE = "0xB49E7788C29E03BEF071D2d70b9f4Bd7f8379271" as Hex;
@@ -675,21 +727,47 @@ export async function boothReady(chain: GiftChain): Promise<boolean> {
 
 export async function readSpawned(chain: GiftChain, account: string | null): Promise<RedRule[]> {
   const booth = boothOf(chain);
-  const code = await client(chain).getBytecode({ address: booth });
+  const live = client(chain);
+  const code = await live.getBytecode({ address: booth });
   if (!code || code === "0x") return [];
-  const count = await client(chain).readContract({ address: booth, abi: RED_BOOTH_ABI, functionName: "count" });
-  const rows: RedRule[] = [];
-  for (let i = 0n; i < count; i++) {
-    const pool = await client(chain).readContract({ address: booth, abi: RED_BOOTH_ABI, functionName: "packets", args: [i] });
-    if (!(await trustedRed(chain, pool))) continue;
+  const count = await live.readContract({ address: booth, abi: RED_BOOTH_ABI, functionName: "count" });
+  if (count === 0n) return [];
+  const ids: bigint[] = [];
+  const newest = count > 16n ? 16n : count;
+  for (let i = 0n; i < newest; i++) ids.push(count - 1n - i);
+  const listed = await live.multicall({
+    allowFailure: true,
+    multicallAddress: "0xcA11bde05977b3631167028862bE2a173976CA11",
+    contracts: ids.map((i) => ({ address: booth, abi: RED_BOOTH_ABI, functionName: "packets" as const, args: [i] })),
+  });
+  const pools = listed.flatMap((row) => (row.status === "success" && row.result ? [row.result as Hex] : []));
+  let failed = 0;
+  const loaded = await mapLimited(pools, 4, async (pool) => {
     try {
+      if (!(await trustedRed(chain, pool))) return null;
       const row = await readLive(chain, account, pool, "volunteer");
-      if (row.ready) rows.push(row);
+      return row.ready ? row : null;
     } catch {
-      /* skip a packet that cannot be read */
+      failed += 1;
+      return null;
     }
-  }
-  return rows;
+  });
+  if (loaded.every((row) => row == null) && failed > 0) throw new Error("net");
+  return loaded.filter((row): row is RedRule => row != null);
+}
+
+async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next;
+      next += 1;
+      out[i] = await fn(items[i]);
+    }
+  });
+  await Promise.all(workers);
+  return out;
 }
 
 function taskNeed(chain: GiftChain, hi: bigint, text: string): bigint {
@@ -711,10 +789,15 @@ export async function openAnother(
 ): Promise<Hex> {
   const booth = boothOf(chain);
   const deskTask = chain === "xlayer" && (taskHi === BigInt(FAB) || taskHi === BigInt(CIRCUIT_SPLIT));
-  const perp = taskAsset(chain, taskHi)?.id.endsWith("perp") === true;
-  if (perp && !(await stampReady(chain))) throw new Error("stamp");
+  const chosen = taskAsset(chain, taskHi);
+  const perp = chosen?.id.endsWith("perp") === true;
+  const taiPerp = chosen?.id === "taiperp";
+  const taiSpot = chosen?.id === "tai";
+  if (taiPerp) {
+    if (!(await taiStampReady())) throw new Error("tai-stamp");
+  } else if (perp && !(await stampReady(chain))) throw new Error("stamp");
   if (deskTask && !(await deskLive())) throw new Error("desk");
-  const init = perp ? perpInit(chain) : deskTask ? deskInit() : nextInit(chain);
+  const init = taiPerp ? taiPerpInit() : taiSpot ? taiSpotInit() : perp ? perpInit(chain) : deskTask ? deskInit() : nextInit(chain);
   const code = await client(chain).getBytecode({ address: booth });
   if (!code || code === "0x") {
     if (from.toLowerCase() !== giftDeployer(chain).toLowerCase()) throw new Error("safe");
@@ -726,7 +809,9 @@ export async function openAnother(
   const packet = predictSpawn(chain, count, init);
   const known = init.toLowerCase() === nextInit(chain).toLowerCase()
     || init.toLowerCase() === deskInit().toLowerCase()
-    || init.toLowerCase() === perpInit(chain).toLowerCase();
+    || init.toLowerCase() === perpInit(chain).toLowerCase()
+    || init.toLowerCase() === taiPerpInit().toLowerCase()
+    || init.toLowerCase() === taiSpotInit().toLowerCase();
   if (!known) throw new Error("template");
   const fixedAmt = parseUnits(eachText.trim() || "0", asset.decimals);
   const fundAmt = parseUnits(totalText.trim() || "0", asset.decimals);
@@ -1008,6 +1093,12 @@ async function quoteBuy(chain: GiftChain, hi: bigint, amountIn: bigint): Promise
   }
   if (chain === "bsc") {
     if (task.id === "up") return quoteUpBnb("buy", amountIn);
+    if (task.id === "tai") {
+      const usdt = await quoteExact(BSC.wbnb, BSC.usdt, amountIn, 100);
+      if (usdt <= 0n) return 0n;
+      const row = await quoteTaiPoolUsdt(usdt);
+      return row.net;
+    }
     const out = task.token === ZERO ? BSC.wbnb : task.token;
     return out.toLowerCase() === BSC.usdt.toLowerCase()
       ? quoteExact(BSC.wbnb, BSC.usdt, amountIn, 100)
@@ -1133,6 +1224,12 @@ async function sellAmount(chain: GiftChain, hi: bigint, need: bigint): Promise<b
   if (!task || task.token === ZERO) throw new Error("task");
   if (chain === "bsc") {
     if (task.id === "up") return sellSearch(need, (amount) => quoteUpBnb("sell", amount), 10n ** 18n / 100n);
+    if (task.id === "tai") {
+      return sellSearch(need, async (amount) => {
+        const bem = await quoteTaiPoolSell(amount);
+        return bem > 0n ? quoteExact(BSC.bem, BSC.wbnb, bem, 10000) : 0n;
+      }, 10n ** 18n / 100n);
+    }
     if (task.token.toLowerCase() === BSC.usdt.toLowerCase()) {
       const quoted = await bscClient.readContract({
         address: "0xB048Bbc1Ee6b733FFfCFb9e9CeF7375518e25997",
@@ -1177,7 +1274,12 @@ export async function sellPreview(chain: GiftChain, hi: bigint, need: bigint): P
   const amountIn = await sellAmount(chain, hi, need);
   let native = 0n;
   try {
-    if (chain === "bsc") native = task.token.toLowerCase() === BSC.usdt.toLowerCase()
+    if (chain === "bsc") native = task.id === "tai"
+      ? await (async () => {
+          const bem = await quoteTaiPoolSell(amountIn);
+          return bem > 0n ? quoteExact(BSC.bem, BSC.wbnb, bem, 10000) : 0n;
+        })()
+      : task.token.toLowerCase() === BSC.usdt.toLowerCase()
       ? await quoteExact(BSC.usdt, BSC.wbnb, amountIn, 100)
       : await quoteWithBnb(task.token, swapFeeOf(chain, hi), "sell", amountIn);
     else if (task.id === "bem") native = await quoteBemOkb("sell", amountIn);
@@ -1351,6 +1453,15 @@ export async function perpStampFault(
   }
 }
 
+export async function prizeOfRed(chain: GiftChain, pool: Hex, from: string): Promise<bigint> {
+  return client(chain).readContract({
+    address: pool,
+    abi: parseAbi(["function prizeOf(address) view returns (uint256)"]),
+    functionName: "prizeOf",
+    args: [getAddress(from)],
+  });
+}
+
 async function tradePerp(chain: GiftChain, from: string, gate: number, need: bigint, hi: bigint, cursor: bigint, pool: Hex): Promise<Hex> {
   const fault = await perpStampFault(chain, pool, from, hi, gate, need, cursor);
   if (fault === "side") throw new Error("perp-side");
@@ -1385,7 +1496,7 @@ async function tradePerp(chain: GiftChain, from: string, gate: number, need: big
     functionName: "prizeOf",
     args: [getAddress(from)],
   });
-  if (prize === 0n) return hash;
+  if (prize === 0n) throw new Error("hold");
   return hash;
 }
 
@@ -1394,6 +1505,9 @@ const RED_PERP_CODE: Record<GiftChain, Hex> = {
   bsc: "0x872cc51f82908fab675ce8fd15a4ba50076beffe02f29274ac93299cd4c8b54f",
   xlayer: "0x46cf07e14b7413a445d853044a6fe0548c192a74791adfed042932bb470318ba",
 };
+/** TAI-only packet. BEM and UP keep the hash above. The multisig must allow this one before a TAI perp packet can open. */
+export const TAI_PERP_CODE = "0x13134be391424cb4c0ff69b5d10616154b00850c9b590f2484bd7e711f07b7aa" as Hex;
+const TAI_NEXT_CODE = "0xcf8996ccaec2281dbefb702105b84b4367cacc99da5b633b63047dac83712f39" as Hex;
 const RED_RUNTIME: Record<GiftChain, Hex> = {
   xlayer: "0x9f6a07ce7e33186652a2ace00d89929db9efa8eb5d2a0de7e70c67b981e2e186",
   bsc: "0x50b8507ab02ffeefe66e153e71ee4d63b861a37d34e72a91f9e9667b4d9d51b5",
@@ -1408,6 +1522,8 @@ const TRUSTED_RED = new Set<string>([
   CHECKED_RED,
   RED_PERP_CODE.bsc,
   RED_PERP_CODE.xlayer,
+  TAI_PERP_CODE,
+  TAI_NEXT_CODE,
   "0xf3e39c896ea131c4ef93fa17f4d289f01cb2ca709e455d6ab545e5cf4a9de638",
   "0xfd5cdb793998f74254bef092e420d5aedface9f11d84827670faf8ed9954b88a",
   "0x9b2eefca769b0112c3820bb18ff61002d4e71dc5ff014bf78d16f3a1fd650cfb",

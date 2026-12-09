@@ -10,6 +10,7 @@ import {
   connectBsc,
   ercPrice,
   pretty,
+  quoteTaiUsdt,
   quoteUpUsd,
   readBalances,
   tokenCap,
@@ -19,6 +20,7 @@ import {
 import {
   getCandles,
   getCoinCandles,
+  getTaiCandles,
   getTapeCandles,
   getXCandles,
   type Candle,
@@ -38,6 +40,7 @@ import {
 } from "@/components/exchange/desk-chrome";
 import { PhoneChrome, wantedPane } from "@/components/exchange/phone-desk";
 import { CoinMark } from "@/components/exchange/coin-mark";
+import { TaiPerpGate } from "@/components/exchange/tai-perp";
 import { announceFill, readPrefs, useDeskPrefs } from "@/lib/desk-prefs";
 import { markDeskFill, perpRedState } from "@/lib/red-packet";
 import { PerpRedBar } from "@/components/exchange/red-gift";
@@ -101,6 +104,10 @@ function named(addr: string): string {
 }
 
 const zero = "0x0000000000000000000000000000000000000000";
+
+function syncCoin(coin: string) {
+  return coin === "up" || coin === "tape" || coin === "fab" || coin === "tai";
+}
 
 function coinBook(px: number): PerpView {
   const mark = parseUnits(px.toFixed(8), 18);
@@ -380,9 +387,9 @@ export function RealPerp({
   onMarkets,
   onJump,
 }: {
-  launch?: { chain: Desk; coin: "bem" | "btc" | "eth" | "zec" | "up" | "tape" | "fab" };
+  launch?: { chain: Desk; coin: "bem" | "btc" | "eth" | "zec" | "up" | "tape" | "fab" | "tai" };
   onMarkets?: () => void;
-  onJump?: (view: { kind: "pancake"; pair: "fab" | "upbem" }) => void;
+  onJump?: (view: { kind: "pancake"; pair: "fab" | "upbem" | "bembnb" | "bemokb" | "taiusdt" | "taibem" }) => void;
 } = {}) {
   const lang = useExchange((s) => s.lang);
   const prefs = useDeskPrefs();
@@ -712,7 +719,7 @@ export function RealPerp({
     };
   }, [chain, hash]);
   useEffect(() => {
-    if (!(chain === "bsc" && coin !== "bem")) return;
+    if (!(chain === "bsc" && coin !== "bem" && coin !== "tai")) return;
     let dead = false;
     setBoard([]);
     const load = () => {
@@ -751,7 +758,26 @@ export function RealPerp({
     };
   }, [chain, coin, frame]);
   useEffect(() => {
-    if (coin === "tape" || coin === "fab") return;
+    if (coin !== "tai") return;
+    let dead = false;
+    const load = () => {
+      quoteTaiUsdt("sell", 10n ** 18n)
+        .then((out) => {
+          if (dead) return;
+          const n = Number(formatUnits(out, 18));
+          if (n > 0) setCoinPx(n);
+        })
+        .catch(() => void 0);
+    };
+    load();
+    const timer = window.setInterval(load, 12_000);
+    return () => {
+      dead = true;
+      window.clearInterval(timer);
+    };
+  }, [coin]);
+  useEffect(() => {
+    if (coin === "tape" || coin === "fab" || coin === "tai") return;
     const pair =
       coin === "btc"
         ? "bsc/0x247f51881d1E3aE0f759afB801413a6C948Ef442"
@@ -788,7 +814,7 @@ export function RealPerp({
     };
   }, [coin]);
   useEffect(() => {
-    if (coin !== "up" && coin !== "tape" && coin !== "fab") {
+    if (!syncCoin(coin)) {
       setGuardOn(null);
       setInsured(null);
       setBookStat(null);
@@ -829,8 +855,12 @@ export function RealPerp({
   }, []);
   const sawOrder = useRef(false);
   useEffect(() => {
+    if (coin === "tai" && !/^0x[a-fA-F0-9]{40}$/.test(pickBook("bsc", "tai"))) {
+      setView(null);
+      return;
+    }
     if (!/^0x[a-fA-F0-9]{40}$/.test(perp)) return;
-    if ((coin === "btc" || coin === "eth" || coin === "zec" || coin === "up" || coin === "tape" || coin === "fab") && !/^0x[a-fA-F0-9]{40}$/.test(pickBook(coin === "tape" || coin === "fab" ? "xlayer" : chain, coin))) return;
+    if ((coin === "btc" || coin === "eth" || coin === "zec" || syncCoin(coin)) && !/^0x[a-fA-F0-9]{40}$/.test(pickBook(coin === "tape" || coin === "fab" ? "xlayer" : chain, coin))) return;
     let dead = false;
     let busy = false;
     const load = () => {
@@ -857,7 +887,9 @@ export function RealPerp({
         })
         .catch(() => void 0);
       const bars = (
-        coin === "tape"
+        coin === "tai"
+          ? getTaiCandles({ data: { pair: "usdt", frame } })
+          : coin === "tape"
           ? getTapeCandles({ data: frame })
           : coin === "btc" || coin === "eth" || coin === "zec" || coin === "up" || coin === "fab"
             ? getCoinCandles({ data: { coin, frame } })
@@ -1142,15 +1174,15 @@ export function RealPerp({
         if (kind === "poke") {
           setNote(
             lang === "zh"
-              ? coin === "up" || coin === "tape" || coin === "fab"
+              ? syncCoin(coin)
                 ? "价格走了一步，没有开仓。还差超过 1% 的话，30 秒后再点一次「更新价格」。"
                 : "只记下了一次价格，没有开仓。要是还差着，等一会儿再点。不会自己连着记。"
-              : coin === "up" || coin === "tape" || coin === "fab"
+              : syncCoin(coin)
                 ? "One step was recorded. Nothing was opened. The mark moves about 0.5%. Wait 30 seconds and tap again. The button stays “Update the price” until the gap is inside 1%."
                 : "One price was recorded. Nothing was opened. If the gap is still there, wait and tap again. It does not keep recording.",
           );
           setBad(false);
-          if (coin === "up" || coin === "tape" || coin === "fab") {
+          if (syncCoin(coin)) {
             void markGuard(coin).then((on) => setGuardOn(on));
           }
         }
@@ -1198,7 +1230,7 @@ export function RealPerp({
   const floor = view && view.min > 0n ? Number(view.min / 10n ** BigInt(dec)) : 1;
   const levMax = (() => {
     let cap = liveLevCap(coin, margin, chain);
-    if ((coin === "up" || coin === "tape" || coin === "fab") && insured != null) {
+    if ((syncCoin(coin)) && insured != null) {
       try {
         const raw = units(margin || "0", dec);
         if (raw > 0n) {
@@ -1225,7 +1257,7 @@ export function RealPerp({
     }
   })();
   const lastClose = prices.at(-1)?.c ?? 0;
-  const ownCoin = coin === "btc" || coin === "eth" || coin === "zec" || coin === "up" || coin === "tape" || coin === "fab";
+  const ownCoin = coin === "btc" || coin === "eth" || coin === "zec" || syncCoin(coin);
   const ownBook = ownCoin ? pickBook(coin === "tape" || coin === "fab" ? "xlayer" : "bsc", coin) : "";
   const alt = ownCoin && !/^0x[a-fA-F0-9]{40}$/.test(ownBook);
   const riskLive =
@@ -1245,7 +1277,7 @@ export function RealPerp({
       ? coinPx > 0
         ? coinPx
         : lastClose
-      : coin === "btc" || coin === "eth" || coin === "zec" || coin === "up"
+      : coin === "btc" || coin === "eth" || coin === "zec" || coin === "up" || coin === "tai"
         ? coinPx > 0
           ? coinPx
           : lastClose
@@ -1258,13 +1290,13 @@ export function RealPerp({
     !alt &&
     settle > 0 &&
     poolPx > 0 &&
-    (coin === "btc" || coin === "eth" || coin === "zec" || coin === "up" || coin === "tape" || coin === "fab" || (chain === "xlayer" && coin === "bem")) &&
+    (coin === "btc" || coin === "eth" || coin === "zec" || syncCoin(coin) || (chain === "xlayer" && coin === "bem")) &&
     Math.abs(settle - poolPx) / poolPx > 0.03;
   const ownMark =
-    coin === "btc" || coin === "eth" || coin === "zec" || coin === "up" || coin === "tape" || coin === "fab" || chain === "xlayer";
+    coin === "btc" || coin === "eth" || coin === "zec" || syncCoin(coin) || chain === "xlayer";
   const bookMark =
     settle > 0 &&
-    (coin === "up" || coin === "tape" || coin === "fab" || (coin === "bem" && chain === "bsc"));
+    (syncCoin(coin) || (coin === "bem" && chain === "bsc"));
   const markN = alt
     ? coinPx || lastClose
     : bookMark
@@ -1501,7 +1533,7 @@ export function RealPerp({
   const usdtShort = Boolean(bal) && opensMargin && needLock > freeN + 0.009;
   const walletUsdt = bal ? freeN.toFixed(2) : "—";
   const shortLine = lang === "zh" ? `${chain === "xlayer" ? "USDT0" : "USDT"} 不够` : `Not enough ${chain === "xlayer" ? "USDT0" : "USDT"}`;
-  const needMark = (coin === "up" || coin === "tape" || coin === "fab") && guardOn === false;
+  const needMark = (syncCoin(coin)) && guardOn === false;
   const place = (side) => {
     setIntent(side);
     if (busy) return;
@@ -1542,7 +1574,7 @@ export function RealPerp({
       }
       setCard(side);
     };
-    if (needMark && (coin === "up" || coin === "tape" || coin === "fab")) {
+    if (needMark && (syncCoin(coin))) {
       run((from) => pokeBook(from, perp), "poke");
       return;
     }
@@ -1563,6 +1595,19 @@ export function RealPerp({
               zh: lang === "zh",
               pulse: hash || "",
             }),
+            coin === "tai"
+              ? /* @__PURE__ */ jsx(TaiPerpGate, {
+                  zh: lang === "zh",
+                  account,
+                  insured,
+                  onBook: (book) => {
+                    selectDesk("bsc");
+                    setChain("bsc");
+                    setCoin("tai");
+                    setPerp(book);
+                  },
+                })
+              : null,
             /* @__PURE__ */ jsxs("div", {
               className:
                 "flex flex-nowrap items-center gap-x-4 border-b border-gold px-3 py-2",
@@ -1630,6 +1675,51 @@ export function RealPerp({
                             }),
                             /* @__PURE__ */ jsxs("button", {
                               type: "button",
+                              onClick: () => choose("bsc", "tai"),
+                              className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
+                              children: [
+                                /* @__PURE__ */ jsx(CoinMark, { id: "tai", className: "size-5" }),
+                                /* @__PURE__ */ jsx("span", { className: "mr-auto", children: "TAI-USDT" }),
+                                /* @__PURE__ */ jsxs("span", {
+                                  className: "text-[11px] text-ink/50",
+                                  children: ["BSC", " · ", lang === "zh" ? "永续" : "Perp"],
+                                }),
+                              ],
+                            }),
+                            /* @__PURE__ */ jsxs("button", {
+                              type: "button",
+                              onClick: () => {
+                                setMarkets(false);
+                                onJump?.({ kind: "pancake", pair: "bembnb" });
+                              },
+                              className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
+                              children: [
+                                /* @__PURE__ */ jsx(CoinMark, { id: "bem", className: "size-5" }),
+                                /* @__PURE__ */ jsx("span", { className: "mr-auto", children: "BEM/BNB" }),
+                                /* @__PURE__ */ jsx("span", {
+                                  className: "text-[11px] text-ink/50",
+                                  children: lang === "zh" ? "BSC · 现货" : "BSC · Spot",
+                                }),
+                              ],
+                            }),
+                            /* @__PURE__ */ jsxs("button", {
+                              type: "button",
+                              onClick: () => {
+                                setMarkets(false);
+                                onJump?.({ kind: "pancake", pair: "bemokb" });
+                              },
+                              className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
+                              children: [
+                                /* @__PURE__ */ jsx(CoinMark, { id: "bem", className: "size-5" }),
+                                /* @__PURE__ */ jsx("span", { className: "mr-auto", children: "BEM/OKB" }),
+                                /* @__PURE__ */ jsx("span", {
+                                  className: "text-[11px] text-ink/50",
+                                  children: lang === "zh" ? "X Layer · 现货" : "X Layer · Spot",
+                                }),
+                              ],
+                            }),
+                            /* @__PURE__ */ jsxs("button", {
+                              type: "button",
                               onClick: () => {
                                 setMarkets(false);
                                 onJump?.({ kind: "pancake", pair: "fab" });
@@ -1660,6 +1750,38 @@ export function RealPerp({
                                 }),
                               ],
                             }),
+                            /* @__PURE__ */ jsxs("button", {
+                              type: "button",
+                              onClick: () => {
+                                setMarkets(false);
+                                onJump?.({ kind: "pancake", pair: "taiusdt" });
+                              },
+                              className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
+                              children: [
+                                /* @__PURE__ */ jsx(CoinMark, { id: "tai", className: "size-5" }),
+                                /* @__PURE__ */ jsx("span", { className: "mr-auto", children: "TAI/USDT" }),
+                                /* @__PURE__ */ jsx("span", {
+                                  className: "text-[11px] text-ink/50",
+                                  children: lang === "zh" ? "BSC · 现货" : "BSC · Spot",
+                                }),
+                              ],
+                            }),
+                            /* @__PURE__ */ jsxs("button", {
+                              type: "button",
+                              onClick: () => {
+                                setMarkets(false);
+                                onJump?.({ kind: "pancake", pair: "taibem" });
+                              },
+                              className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
+                              children: [
+                                /* @__PURE__ */ jsx(CoinMark, { id: "tai", className: "size-5" }),
+                                /* @__PURE__ */ jsx("span", { className: "mr-auto", children: "TAI/BEM" }),
+                                /* @__PURE__ */ jsx("span", {
+                                  className: "text-[11px] text-ink/50",
+                                  children: lang === "zh" ? "BSC · 现货" : "BSC · Spot",
+                                }),
+                              ],
+                            }),
                           ],
                         })
                       : null,
@@ -1673,7 +1795,7 @@ export function RealPerp({
                       v: markN > 0 ? pxTextN(markN) : mkt?.px > 0 ? pxTextN(mkt.px) : "—",
                       tone: "text-up",
                     },
-                    { k: lang === "zh" ? "预言机" : "Oracle", v: coin === "up" && coinPx > 0 ? pxTextN(coinPx) : lastBar ? pxTextN(lastBar.c) : "—" },
+                    { k: lang === "zh" ? "预言机" : "Oracle", v: (coin === "up" || coin === "tai") && coinPx > 0 ? pxTextN(coinPx) : lastBar ? pxTextN(lastBar.c) : "—" },
                     {
                       k: lang === "zh" ? "24小时变化" : "24h change",
                       v: driftKnown ? `${drift >= 0 ? "+" : ""}${(drift * 100).toFixed(2)}%` : "—",
@@ -2980,14 +3102,14 @@ export function RealPerp({
                                     ? /* @__PURE__ */ jsx("p", {
                                         className: "desk-extra",
                                         children: !levOk
-                                          ? coin === "up" || coin === "tape" || coin === "fab"
+                                          ? syncCoin(coin)
                                               ? lang === "zh"
                                                 ? `这一笔保证金最高 ${levMax} 倍。10 以内 50 倍，100 以内 20 倍，超过 100 是 5 倍。一个人一个方向最多 600。`
                                                 : `This margin stops at ${levMax}×. 50× up to 10, 20× up to 100, and 5× above that. One address, one side, stops at 600.`
                                               : c.levCap
                                           : `${floor}–500 USDT`,
                                       })
-                                    : coin === "up" || coin === "tape" || coin === "fab"
+                                    : syncCoin(coin)
                                       ? /* @__PURE__ */ jsxs(Fragment, {
                                           children: [
                                             guardOn === false
@@ -3066,7 +3188,7 @@ export function RealPerp({
                                         );
                                         return;
                                       }
-                                      if (needMark && (coin === "up" || coin === "tape" || coin === "fab")) {
+                                      if (needMark && (syncCoin(coin))) {
                                         run((from) => pokeBook(from, perp), "poke");
                                         return;
                                       }
@@ -3091,9 +3213,13 @@ export function RealPerp({
                                       if (alt) {
                                         setBad(true);
                                         setNote(
-                                          lang === "zh"
-                                            ? "这一张还没有结算合约，签名不会发出。"
-                                            : "This contract has no settlement book, so nothing is signed.",
+                                          coin === "tai"
+                                            ? lang === "zh"
+                                              ? "TAI 合约还没由多签部署，签名不会发出。"
+                                              : "The TAI book is not deployed by the multisig yet, so nothing is signed."
+                                            : lang === "zh"
+                                              ? "这一张还没有结算合约，签名不会发出。"
+                                              : "This contract has no settlement book, so nothing is signed.",
                                         );
                                         return;
                                       }
@@ -3106,7 +3232,7 @@ export function RealPerp({
                                     }}
                                   >
                                     {needMark
-                                      ? coin === "up" || coin === "tape" || coin === "fab"
+                                      ? syncCoin(coin)
                                         ? lang === "zh"
                                           ? "更新价格"
                                           : "Update the price"

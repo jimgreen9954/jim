@@ -403,31 +403,31 @@ export function AccountCenter({ giftOpen = false }: { giftOpen?: boolean }) {
           decimals: 8,
           raw: bal.bem,
         });
+        add({
+          key: "up",
+          name: "UP",
+          qty: qtyOf(upRaw, 18, 4),
+          px: upPx > 0 ? `${upPx.toFixed(4)} USDT` : "—",
+          usd: Number(formatUnits(upRaw, 18)) * upPx,
+          chain: "bsc",
+          kind: "erc20",
+          token: BSC.up,
+          decimals: 18,
+          raw: upRaw,
+        });
+        add({
+          key: "tai",
+          name: "TAI",
+          qty: qtyOf(taiRaw, 18, 4),
+          px: taiPx > 0 ? `${taiPx.toFixed(6)} USDT` : "—",
+          usd: Number(formatUnits(taiRaw, 18)) * taiPx,
+          chain: "bsc",
+          kind: "erc20",
+          token: BSC.tai,
+          decimals: 18,
+          raw: taiRaw,
+        });
       }
-      add({
-        key: "up",
-        name: "UP",
-        qty: qtyOf(upRaw, 18, 4),
-        px: upPx > 0 ? `${upPx.toFixed(4)} USDT` : "—",
-        usd: Number(formatUnits(upRaw, 18)) * upPx,
-        chain: "bsc",
-        kind: "erc20",
-        token: BSC.up,
-        decimals: 18,
-        raw: upRaw,
-      });
-      add({
-        key: "tai",
-        name: "TAI",
-        qty: qtyOf(taiRaw, 18, 4),
-        px: taiPx > 0 ? `${taiPx.toFixed(6)} USDT` : "—",
-        usd: Number(formatUnits(taiRaw, 18)) * taiPx,
-        chain: "bsc",
-        kind: "erc20",
-        token: BSC.tai,
-        decimals: 18,
-        raw: taiRaw,
-      });
       if (purse) {
         add({
           key: "okb",

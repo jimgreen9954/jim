@@ -2,6 +2,7 @@ import { encodeFunctionData, keccak256, type Hex } from "viem";
 import { BSC, bscClient, connectBsc, pretty, readBalances, units, waitReceipt } from "@/lib/bsc";
 import { grantCalls, sendUserBatch } from "@/lib/one-sign";
 import { getProvider } from "@/lib/wallet";
+import { taiBookAddr, taiMarkAddr } from "@/lib/tai-ship";
 import { XLAYER, connectXLayer } from "@/lib/xlayer";
 
 export const REBATE_KEY = "tapeliquid-rebate-v1";
@@ -242,10 +243,13 @@ async function client() {
 
 const guardAbi = [{ name: "guard", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "bool" }] }] as const;
 
+export type SyncCoin = "up" | "tape" | "fab" | "tai";
+
 /** True when spot and the capped average are within about 1%. Null if the read failed. */
-export async function markGuard(coin: "up" | "tape" | "fab"): Promise<boolean | null> {
-  const which: Desk = coin === "up" ? "bsc" : "xlayer";
-  const address = coin === "up" ? UP_MARK : coin === "tape" ? TAPE_MARK : FAB_MARK;
+export async function markGuard(coin: SyncCoin): Promise<boolean | null> {
+  const which: Desk = coin === "tape" || coin === "fab" ? "xlayer" : "bsc";
+  const address = (coin === "up" ? UP_MARK : coin === "tape" ? TAPE_MARK : coin === "fab" ? FAB_MARK : taiMarkAddr()) as Hex;
+  if (!/^0x[a-fA-F0-9]{40}$/.test(address)) return null;
   try {
     const on = await (await deskClient(which)).readContract({
       address,
@@ -259,7 +263,7 @@ export async function markGuard(coin: "up" | "tape" | "fab"): Promise<boolean | 
 }
 
 /** How much notional insurance currently allows. Zero means a new open is refused. */
-export async function openRoom(coin: "up" | "tape" | "fab"): Promise<bigint | null> {
+export async function openRoom(coin: SyncCoin): Promise<bigint | null> {
   const row = await syncBookState(coin);
   return row ? row.room : null;
 }
@@ -295,12 +299,12 @@ export type SyncBookState = {
 };
 
 /** Cap, insurance × 20, and open notional for the book the page is trading. */
-export async function syncBookState(coin: "up" | "tape" | "fab"): Promise<SyncBookState | null> {
-  const which: Desk = coin === "up" ? "bsc" : "xlayer";
+export async function syncBookState(coin: SyncCoin): Promise<SyncBookState | null> {
+  const which: Desk = coin === "tape" || coin === "fab" ? "xlayer" : "bsc";
   const address = coinBook(which, coin) as Hex;
   if (!address) return null;
-  const mark = coin === "up" ? UP_MARK : coin === "tape" ? TAPE_MARK : FAB_MARK;
-  const decimals = coin === "up" ? 18 : 6;
+  const mark = (coin === "up" ? UP_MARK : coin === "tape" ? TAPE_MARK : coin === "fab" ? FAB_MARK : taiMarkAddr()) as Hex;
+  const decimals = coin === "tape" || coin === "fab" ? 6 : 18;
   try {
     const c = await deskClient(which);
     const [cap, insurance, openNotional, room, samples, guard] = await Promise.all([
@@ -319,13 +323,13 @@ export async function syncBookState(coin: "up" | "tape" | "fab"): Promise<SyncBo
 }
 
 /** Anyone can add insurance on the book the page is trading. It cannot be withdrawn. */
-export async function fundBookInsurance(coin: "up" | "tape" | "fab", whole: number): Promise<Hex> {
+export async function fundBookInsurance(coin: SyncCoin, whole: number): Promise<Hex> {
   if (!Number.isFinite(whole) || whole <= 0) throw new Error("amount");
-  const which: Desk = coin === "up" ? "bsc" : "xlayer";
+  const which: Desk = coin === "tape" || coin === "fab" ? "xlayer" : "bsc";
   selectDesk(which);
   const from = which === "xlayer" ? await connectXLayer() : await connectBsc();
   const book = coinBook(which, coin) as Hex;
-  const decimals = coin === "up" ? 18 : 6;
+  const decimals = coin === "tape" || coin === "fab" ? 6 : 18;
   const amount = BigInt(Math.round(whole)) * 10n ** BigInt(decimals);
   const token = tokenAddress();
   const c = await client();
@@ -336,10 +340,15 @@ export async function fundBookInsurance(coin: "up" | "tape" | "fab", whole: numb
     args: [from as Hex, book],
   });
   if (allowance < amount) {
+    const data = encodeFunctionData({ abi: bookStatAbi, functionName: "fundInsurance", args: [amount] });
+    if (coin === "tai") {
+      return sendUserBatch(from, 56, [...grantCalls(token, book, allowance, amount), { to: book, data }]);
+    }
     if (allowance > 0n) {
       await send(from, token, encodeFunctionData({ abi: erc20, functionName: "approve", args: [book, 0n] }));
     }
     await send(from, token, encodeFunctionData({ abi: erc20, functionName: "approve", args: [book, amount] }));
+    return send(from, book, data);
   }
   const data = encodeFunctionData({ abi: bookStatAbi, functionName: "fundInsurance", args: [amount] });
   return send(from, book, data);
@@ -449,7 +458,7 @@ function tapsUntilBand(
 
 async function syncSteps(
   c: Awaited<ReturnType<typeof deskClient>>,
-  coin: "up" | "tape" | "fab",
+  coin: SyncCoin,
   mark: Hex,
 ): Promise<number | null> {
   try {
@@ -482,7 +491,7 @@ async function syncSteps(
 
 async function legTarget(
   c: Awaited<ReturnType<typeof deskClient>>,
-  coin: "up" | "tape" | "fab",
+  coin: SyncCoin,
   mark: Hex,
 ): Promise<number | null> {
   if (coin === "tape") {
@@ -495,8 +504,10 @@ async function legTarget(
     });
     return out[1] > 0n ? logTick(out[1]) : null;
   }
-  if (coin === "up") {
-    const pool = await c.readContract({ address: mark, abi: [{ name: "upPool", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] }] as const, functionName: "upPool" });
+  if (coin === "up" || coin === "tai") {
+    const pool = coin === "tai"
+      ? await c.readContract({ address: mark, abi: [{ name: "taiPool", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] }] as const, functionName: "taiPool" })
+      : await c.readContract({ address: mark, abi: [{ name: "upPool", type: "function", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] }] as const, functionName: "upPool" });
     const out = await c.readContract({
       address: pool,
       abi: [{ name: "quoteSell", type: "function", stateMutability: "view", inputs: [{ type: "uint256" }], outputs: [{ type: "uint256" }, { type: "uint256" }, { type: "uint256" }, { type: "uint256" }, { type: "uint256" }] }] as const,
@@ -724,8 +735,8 @@ export function nextTierCap(margin: string, chain: Desk): number {
 
 /** What this margin can actually use. UP, TAPE and FAB follow the book tiers, then the book notional cap. */
 export function liveLevCap(coin: string, margin = "0", chain?: Desk): number {
-  if (coin !== "up" && coin !== "tape" && coin !== "fab") return 50;
-  const which = chain ?? (coin === "up" ? "bsc" : "xlayer");
+  if (coin !== "up" && coin !== "tape" && coin !== "fab" && coin !== "tai") return 50;
+  const which = chain ?? (coin === "tape" || coin === "fab" ? "xlayer" : "bsc");
   let cap = nextTierCap(margin, which);
   const limit = notionalCap(coin);
   const dec = which === "xlayer" ? 6 : 18;
@@ -745,7 +756,7 @@ export function liveLevCap(coin: string, margin = "0", chain?: Desk): number {
 
 /** Market list. UP, TAPE and FAB are not a flat 50×. */
 export function marketLev(coin: string): string {
-  if (coin === "up" || coin === "tape" || coin === "fab") return "5–50×";
+  if (coin === "up" || coin === "tape" || coin === "fab" || coin === "tai") return "5–50×";
   return "50×";
 }
 
@@ -781,17 +792,21 @@ const FAB_MARK = "0xa6e9f2d6e69ed49c038d120f7c407321951a495b" as Hex;
 
 function notionalCap(id: string): bigint | null {
   const key = id.toLowerCase();
+  const tai = taiBookAddr().toLowerCase();
   if (key === "up" || key === UP_COIN_BOOK.toLowerCase()) return 3000n * 10n ** 18n;
+  if (key === "tai" || (tai.length === 42 && key === tai)) return 3000n * 10n ** 18n;
   if (key === "tape" || key === TAPE_COIN_BOOK.toLowerCase()) return 3_000_000_000n;
   if (key === "fab" || key === FAB_COIN_BOOK.toLowerCase()) return 3_000_000_000n;
   return null;
 }
 
-function syncBook(id: string): "up" | "tape" | "fab" | null {
+function syncBook(id: string): SyncCoin | null {
   const key = id.toLowerCase();
+  const tai = taiBookAddr().toLowerCase();
   if (key === UP_COIN_BOOK.toLowerCase()) return "up";
   if (key === TAPE_COIN_BOOK.toLowerCase()) return "tape";
   if (key === FAB_COIN_BOOK.toLowerCase()) return "fab";
+  if (tai.length === 42 && key === tai) return "tai";
   return null;
 }
 
@@ -805,12 +820,14 @@ const COIN_LIVE: Partial<Record<CoinBook, { chain: Desk; book: Hex }>> = {
 };
 
 export function coinBook(which: Desk, coin: string): string {
+  if (coin === "tai") return which === "bsc" ? taiBookAddr() : "";
   const live = COIN_LIVE[coin as CoinBook];
   if (live && live.chain === which) return live.book;
   return "";
 }
 
 export function pickBook(which: Desk, coin: string): string {
+  if (coin === "tai") return coinBook("bsc", "tai");
   if (coin === "tape" || coin === "fab") return coinBook("xlayer", coin);
   if (coin === "btc" || coin === "eth" || coin === "zec" || coin === "up") return coinBook("bsc", coin);
   return bookOf(which);
@@ -818,7 +835,8 @@ export function pickBook(which: Desk, coin: string): string {
 
 function pinned(perp: string): void {
   const want = perp.toLowerCase();
-  const rows = [bookOf("bsc"), bookOf("xlayer"), LAST_BSC, PREV_BSC, OLDER_BSC, LAST_XPERP, PREV_XPERP, OLDER_XPERP, coinBook("bsc", "btc"), coinBook("bsc", "eth"), coinBook("bsc", "zec"), coinBook("bsc", "up"), coinBook("xlayer", "tape"), coinBook("xlayer", "fab"), BTC_COIN_BOOK, ETH_COIN_BOOK, ZEC_COIN_BOOK, UP_COIN_BOOK, TAPE_COIN_BOOK, FAB_COIN_BOOK, PAGE_UP_COIN_BOOK, PAGE_TAPE_COIN_BOOK, PAGE_FAB_COIN_BOOK];
+  const tai = taiBookAddr();
+  const rows = [bookOf("bsc"), bookOf("xlayer"), LAST_BSC, PREV_BSC, OLDER_BSC, LAST_XPERP, PREV_XPERP, OLDER_XPERP, coinBook("bsc", "btc"), coinBook("bsc", "eth"), coinBook("bsc", "zec"), coinBook("bsc", "up"), coinBook("xlayer", "tape"), coinBook("xlayer", "fab"), tai, BTC_COIN_BOOK, ETH_COIN_BOOK, ZEC_COIN_BOOK, UP_COIN_BOOK, TAPE_COIN_BOOK, FAB_COIN_BOOK, PAGE_UP_COIN_BOOK, PAGE_TAPE_COIN_BOOK, PAGE_FAB_COIN_BOOK];
   if (!rows.some((row) => row.length === 42 && row.toLowerCase() === want)) throw new Error("book");
 }
 
@@ -1220,9 +1238,9 @@ export async function bookIsRisk(perp: string): Promise<boolean> {
 
 function maxLevFor(perp: string, amount: bigint): number {
   const id = perp.toLowerCase();
-  const tiered = id === UP_COIN_BOOK.toLowerCase() || id === TAPE_COIN_BOOK.toLowerCase() || id === FAB_COIN_BOOK.toLowerCase();
+  const tiered = id === UP_COIN_BOOK.toLowerCase() || id === TAPE_COIN_BOOK.toLowerCase() || id === FAB_COIN_BOOK.toLowerCase() || (taiBookAddr().length === 42 && id === taiBookAddr().toLowerCase());
   if (!tiered) return 50;
-  const unit = id === UP_COIN_BOOK.toLowerCase() ? 10n ** 18n : 1_000_000n;
+  const unit = id === UP_COIN_BOOK.toLowerCase() || id === taiBookAddr().toLowerCase() ? 10n ** 18n : 1_000_000n;
   let cap = 5;
   if (amount <= unit * 10n) cap = 50;
   else if (amount <= unit * 100n) cap = 20;
@@ -1265,7 +1283,9 @@ function xBemPerp(perp: string): boolean {
 async function assertV2(perp: string) {
   pinned(perp);
   const id = perp.toLowerCase();
+  const tai = taiBookAddr();
   const live = [BSC_REBATE, KNOWN_XPERP, BTC_COIN_BOOK, ETH_COIN_BOOK, ZEC_COIN_BOOK, UP_COIN_BOOK, TAPE_COIN_BOOK, FAB_COIN_BOOK];
+  if (tai.length === 42) live.push(tai as Hex);
   if (!live.some((row) => row.toLowerCase() === id)) throw new Error("halt");
   if (perp.toLowerCase() === TAPE_COIN_BOOK.toLowerCase()) {
     const code = await tapePoolCode();

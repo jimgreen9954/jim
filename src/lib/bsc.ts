@@ -23,7 +23,19 @@ import {
   upSellData,
   upUsdtBuyData,
 } from "@/lib/up-official";
-import { quoteTaiPoolSell, quoteTaiPoolUsdt } from "@/lib/tai-official";
+import {
+  TAI_POOL,
+  TAI_TOKEN,
+  quoteTaiPoolBuy,
+  quoteTaiPoolSell,
+  quoteTaiPoolUsdt,
+  taiBuyData,
+  taiDepositData,
+  taiSellData,
+  taiUsdtBuyData,
+  taiAssetOf,
+  taiGraduated,
+} from "@/lib/tai-official";
 
 export const BSC = {
   chainId: 56,
@@ -50,7 +62,7 @@ export const BSC = {
   zecPool: "0x6701B287c8170D6c290C6f4Ef426782bD61Ae310" as const,
   zecFee: 500,
   up: "0xEd99445d72787Adb627cD8588586984DF548CD2F" as const,
-  tai: "0x60A764cc6d9242f272C5605BCF036Fc6A3F2EFbe" as const,
+  tai: TAI_TOKEN,
   upWbnb: "0x364d573106Ff27F3e394BA2377E9b915Cf56Ba6A" as const,
   upBemPool: "0x520e6B284e02f130EDB718dd90B5B4E025d5ca26" as const,
   upBemFee: 2500,
@@ -1308,7 +1320,18 @@ export async function swapUpUsdtSpot(from: string, side: "buy" | "sell", amount:
   return sendGranted(from, BSC.bem, BSC.router, bemGot, BSC.router, toUsdt);
 }
 
-/** TAI priced through the inner pool. A sell continues BEM into USDT. */
+export async function quoteTaiBem(side: "buy" | "sell", amountIn: bigint): Promise<bigint> {
+  if (amountIn <= 0n) throw new Error("nopool");
+  if (side === "buy") {
+    const row = await quoteTaiPoolBuy(amountIn);
+    if (row.net <= 0n) throw new Error("nopool");
+    return row.net;
+  }
+  const out = await quoteTaiPoolSell(amountIn);
+  if (out <= 0n) throw new Error("nopool");
+  return out;
+}
+
 export async function quoteTaiUsdt(side: "buy" | "sell", amountIn: bigint): Promise<bigint> {
   if (amountIn <= 0n) throw new Error("nopool");
   if (side === "buy") {
@@ -1320,4 +1343,124 @@ export async function quoteTaiUsdt(side: "buy" | "sell", amountIn: bigint): Prom
   const out = await quoteExact(BSC.bem, BSC.usdt, bem, BSC.fee);
   if (out <= 0n) throw new Error("nopool");
   return out;
+}
+
+async function sellDepositedTai(from: string, parts: DeskParts, swapKey: string, feeKey: string, minBem: bigint): Promise<Hex> {
+  const owner = from as Hex;
+  const [credited, live] = await Promise.all([taiAssetOf(owner), taiGraduated()]);
+  const sellData = taiSellData(parts.swapIn, minBem);
+  if (!live) {
+    if (credited < parts.swapIn) throw new Error("tai-held");
+    const resumed = await resumeSwap(swapKey);
+    if (resumed) {
+      forget(feeKey);
+      return resumed;
+    }
+    return finishSwap(from, sellData, false, swapKey, feeKey, TAI_POOL, 0n);
+  }
+  await approveIfNeeded(from, BSC.tai, parts.swapIn, TAI_POOL);
+  const depositData = taiDepositData(parts.swapIn);
+  const resumed = await resumeSwap(swapKey);
+  if (resumed) {
+    forget(feeKey);
+    return resumed;
+  }
+  const have = await client.readContract({
+    address: BSC.tai,
+    abi: erc20,
+    functionName: "allowance",
+    args: [owner, TAI_POOL],
+  });
+  const calls: SignedCall[] = [];
+  if (credited < parts.swapIn) calls.push(...grantCalls(BSC.tai, TAI_POOL, have, parts.swapIn));
+  calls.push(...feeTransferCalls(parts, BSC.tai));
+  if (credited < parts.swapIn) calls.push({ to: TAI_POOL, data: depositData });
+  calls.push({ to: TAI_POOL, data: sellData });
+  sayTradeStep("both");
+  try {
+    const hash = await sendUserBatch(from, BSC.chainId, calls);
+    remember(swapKey, hash);
+    await waitOk(hash);
+    forget(swapKey);
+    forget(feeKey);
+    return hash;
+  } catch (err) {
+    if (rejected(err) || err instanceof TxPending) throw err;
+    const message = err instanceof Error ? err.message : "";
+    if (message !== "no-batch") throw err;
+  }
+  if (credited < parts.swapIn) await step(`${swapKey}:dep`, () => send(from, TAI_POOL, depositData));
+  const hash = await finishSwap(from, sellData, false, swapKey, feeKey, TAI_POOL, 0n);
+  if (parts.desk > 0n || parts.reward > 0n) await payDeskToken(from, BSC.tai, parts, feeKey, false);
+  return hash;
+}
+
+export async function swapTaiBemSpot(from: string, side: "buy" | "sell", amount: string): Promise<Hex> {
+  const buy = side === "buy";
+  const amountIn = units(amount, buy ? BSC.bemDecimals : 18);
+  if (amountIn <= 0n) throw new Error("amount");
+  const parts = await deskParts("bsc", from, amountIn);
+  if (parts.swapIn <= 0n) throw new Error("amount");
+  const pay = buy ? BSC.bem : BSC.tai;
+  const feeKey = `tl-fee:${from.toLowerCase()}:taibem:${side}:${amountIn}`;
+  const swapKey = `tl-swap:${from.toLowerCase()}:taibem:${side}:${amountIn}`;
+  if (buy) {
+    const minOut = ((await quoteTaiPoolBuy(parts.swapIn)).net * 9900n) / 10_000n;
+    if (minOut <= 0n) throw new Error("tiny");
+    const data = taiBuyData(parts.swapIn, minOut);
+    await approveIfNeeded(from, pay, parts.swapIn, TAI_POOL);
+    const together = await finishTogether(from, parts, pay, TAI_POOL, data, 0n, swapKey, feeKey, parts.swapIn);
+    if (together) return together;
+    return fillThenFee(from, data, parts, swapKey, feeKey, TAI_POOL, 0n, pay);
+  }
+  const minOut = ((await quoteTaiPoolSell(parts.swapIn)) * 9900n) / 10_000n;
+  if (minOut <= 0n) throw new Error("tiny");
+  return sellDepositedTai(from, parts, swapKey, feeKey, minOut);
+}
+
+export async function swapTaiUsdtSpot(from: string, side: "buy" | "sell", amount: string): Promise<Hex> {
+  const owner = from as Hex;
+  const buy = side === "buy";
+  const amountIn = units(amount, 18);
+  if (amountIn <= 0n) throw new Error("amount");
+  const parts = await deskParts("bsc", from, amountIn);
+  if (parts.swapIn <= 0n) throw new Error("amount");
+  const pay = buy ? BSC.usdt : BSC.tai;
+  const feeKey = `tl-fee:${from.toLowerCase()}:taiusdt:${side}:${amountIn}`;
+  const swapKey = `tl-swap:${from.toLowerCase()}:taiusdt:${side}:${amountIn}`;
+  if (buy) {
+    const quoted = await quoteTaiPoolUsdt(parts.swapIn);
+    const minOut = (quoted.net * 9900n) / 10_000n;
+    const minBem = (quoted.bemIn * 9900n) / 10_000n;
+    if (minOut <= 0n || minBem <= 0n) throw new Error("tiny");
+    const data = taiUsdtBuyData(parts.swapIn, minOut, minBem);
+    await approveIfNeeded(from, pay, parts.swapIn, TAI_POOL);
+    const together = await finishTogether(from, parts, pay, TAI_POOL, data, 0n, swapKey, feeKey, parts.swapIn);
+    if (together) return together;
+    return fillThenFee(from, data, parts, swapKey, feeKey, TAI_POOL, 0n, pay);
+  }
+  const bemOut = await quoteTaiPoolSell(parts.swapIn);
+  const minBem = (bemOut * 9900n) / 10_000n;
+  if (minBem <= 0n) throw new Error("tiny");
+  const sold = await sellDepositedTai(from, parts, swapKey, feeKey, minBem);
+  const receipt = await client.waitForTransactionReceipt({ hash: sold, timeout: 60_000 });
+  const bemGot = tokenPaid(receipt.logs, BSC.bem, owner);
+  if (bemGot <= 0n) throw new Error("slip");
+  const usdtMin = ((await quoteExact(BSC.bem, BSC.usdt, bemGot, BSC.fee)) * 9900n) / 10_000n;
+  if (usdtMin <= 0n) throw new Error("tiny");
+  const toUsdt = encodeFunctionData({
+    abi: routerAbi,
+    functionName: "exactInputSingle",
+    args: [{
+      tokenIn: BSC.bem,
+      tokenOut: BSC.usdt,
+      fee: BSC.fee,
+      recipient: owner,
+      deadline: BigInt(Math.floor(Date.now() / 1000) + 60 * 20),
+      amountIn: bemGot,
+      amountOutMinimum: usdtMin,
+      sqrtPriceLimitX96: 0n,
+    }],
+  });
+  return sendGranted(from, BSC.bem, BSC.router, bemGot, BSC.router, toUsdt);
 }

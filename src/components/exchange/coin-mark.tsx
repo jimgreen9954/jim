@@ -11,6 +11,7 @@ const SRC: Record<string, string> = {
   nand: "/coins/nand.svg",
   latch: "/coins/latch.svg",
   fab: "/coins/fab.svg",
+  tai: "/coins/tai.jpg",
 };
 
 export function CoinMark({ id, className = "size-6" }: { id: string; className?: string }) {

@@ -998,6 +998,46 @@ export function PoolSpot({
               type="button"
               onClick={() => {
                 setPairMenu(false);
+                onJump?.({ kind: "pancake", pair: "bembnb" });
+              }}
+              className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70"
+            >
+              BEM/BNB
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPairMenu(false);
+                onJump?.({ kind: "pancake", pair: "bemokb" });
+              }}
+              className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70"
+            >
+              BEM/OKB
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPairMenu(false);
+                onJump?.({ kind: "pancake", pair: "taiusdt" });
+              }}
+              className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70"
+            >
+              TAI/USDT
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPairMenu(false);
+                onJump?.({ kind: "pancake", pair: "taibem" });
+              }}
+              className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70"
+            >
+              TAI/BEM
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPairMenu(false);
                 onJump?.({ kind: "pancake", pair: "bem" });
               }}
               className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70"

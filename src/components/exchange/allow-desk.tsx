@@ -17,6 +17,8 @@ import {
 import { OPEN_POOL } from "@/lib/tape-open-swap";
 import { TAPE_TOKEN } from "@/lib/tape-pool";
 import { UP_POOL } from "@/lib/up-official";
+import { TAI_POOL } from "@/lib/tai-official";
+import { taiBookAddr } from "@/lib/tai-ship";
 import { useExchange } from "@/lib/exchange-store";
 import { xClient } from "@/lib/xlayer";
 import { currentAccount, ensureProvider, onAccount, switchDeskChain } from "@/lib/wallet";
@@ -57,9 +59,13 @@ const ROWS: Row[] = [
   { id: "bsc-up-pool", chain: 56, what: "现货", token: BSC.up, symbol: "UP", spender: UP_POOL, who: "UP 池" },
   { id: "bsc-bem-up", chain: 56, what: "现货", token: BSC.bem, symbol: "BEM", spender: UP_POOL, who: "UP 池" },
   { id: "bsc-usdt-up", chain: 56, what: "现货", token: BSC.usdt, symbol: "USDT", spender: UP_POOL, who: "UP 池" },
+  { id: "bsc-tai-pool", chain: 56, what: "现货", token: BSC.tai, symbol: "TAI", spender: TAI_POOL, who: "TAI 池" },
+  { id: "bsc-bem-tai", chain: 56, what: "现货", token: BSC.bem, symbol: "BEM", spender: TAI_POOL, who: "TAI 池" },
+  { id: "bsc-usdt-tai", chain: 56, what: "现货", token: BSC.usdt, symbol: "USDT", spender: TAI_POOL, who: "TAI 池" },
   { id: "bsc-usdt-fee", chain: 56, what: "台费", token: BSC.usdt, symbol: "USDT", spender: FEE_ONCE[56], who: "台费" },
   { id: "bsc-bem-fee", chain: 56, what: "台费", token: BSC.bem, symbol: "BEM", spender: FEE_ONCE[56], who: "台费" },
   { id: "bsc-up-fee", chain: 56, what: "台费", token: BSC.up, symbol: "UP", spender: FEE_ONCE[56], who: "台费" },
+  { id: "bsc-tai-fee", chain: 56, what: "台费", token: BSC.tai, symbol: "TAI", spender: FEE_ONCE[56], who: "台费" },
   { id: "bsc-bem-perp", chain: 56, what: "合约", token: BSC.usdt, symbol: "USDT", spender: BSC_REBATE, who: "BEM 合约" },
   { id: "bsc-btc-perp", chain: 56, what: "合约", token: BSC.usdt, symbol: "USDT", spender: BTC_COIN_BOOK, who: "BTC 合约" },
   { id: "bsc-eth-perp", chain: 56, what: "合约", token: BSC.usdt, symbol: "USDT", spender: ETH_COIN_BOOK, who: "ETH 合约" },
@@ -82,6 +88,15 @@ const ROWS: Row[] = [
   { id: "x-tape-perp", chain: 196, what: "合约", token: OKB.usdt, symbol: "USDT0", spender: TAPE_COIN_BOOK, who: "TAPE 合约" },
   { id: "x-fab-perp", chain: 196, what: "合约", token: OKB.usdt, symbol: "USDT0", spender: FAB_COIN_BOOK, who: "FAB 合约" },
 ];
+
+function allowRows(): Row[] {
+  const book = taiBookAddr();
+  if (!/^0x[a-fA-F0-9]{40}$/.test(book)) return ROWS;
+  return [
+    ...ROWS,
+    { id: "bsc-tai-perp", chain: 56, what: "合约", token: BSC.usdt, symbol: "USDT", spender: book as Hex, who: "TAI 合约" },
+  ];
+}
 
 function clientOf(chain: 56 | 196) {
   return chain === 56 ? bscClient : xClient;
@@ -111,7 +126,7 @@ export function AllowDesk() {
       const exp: Record<string, bigint> = {};
       const dec: Record<string, number> = {};
       await Promise.all(
-        ROWS.map(async (row) => {
+        allowRows().map(async (row) => {
           const c = clientOf(row.chain);
           try {
             if (dec[row.token] == null) {
@@ -209,7 +224,7 @@ export function AllowDesk() {
       </p>
       {!account ? <p className="mt-3 text-sm text-ink/70">{zh ? "先登录。" : "Log in first."}</p> : null}
       <ul className="mt-3 divide-y divide-gold/30 border border-gold/40">
-        {ROWS.map((row) => (
+        {allowRows().map((row) => (
           <li key={row.id} className="flex flex-wrap items-center gap-2 px-2 py-2 text-sm">
             <span className="w-16 shrink-0 text-xs text-ink/55">{row.chain === 56 ? "BSC" : "X Layer"}</span>
             <span className="min-w-0 flex-1">

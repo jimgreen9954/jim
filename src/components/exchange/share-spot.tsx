@@ -749,6 +749,10 @@ export function HashSpot({
         {pairMenu ? (
           <div className="absolute left-2 top-12 z-30 w-52 border border-gold bg-card shadow-plate">
             <p className="px-3 pt-2 text-[10px] text-ink/40">{zh ? "热门" : "Hot"}</p>
+            <button type="button" className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70" onClick={() => { setPairMenu(false); onJump?.({ kind: "pancake", pair: "bembnb" }); }}>BEM/BNB</button>
+            <button type="button" className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70" onClick={() => { setPairMenu(false); onJump?.({ kind: "pancake", pair: "bemokb" }); }}>BEM/OKB</button>
+            <button type="button" className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70" onClick={() => { setPairMenu(false); onJump?.({ kind: "pancake", pair: "taiusdt" }); }}>TAI/USDT</button>
+            <button type="button" className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70" onClick={() => { setPairMenu(false); onJump?.({ kind: "pancake", pair: "taibem" }); }}>TAI/BEM</button>
             <button type="button" className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70" onClick={() => { setPairMenu(false); onJump?.({ kind: "pancake", pair: "bem" }); }}>BEM/USDT</button>
             <button type="button" className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70" onClick={() => { setPairMenu(false); onJump?.({ kind: "pancake", pair: "upusdt" }); }}>UP/USDT</button>
             <button type="button" className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70" onClick={() => { setPairMenu(false); onJump?.({ kind: "pancake", pair: "upbem" }); }}>UP/BEM</button>

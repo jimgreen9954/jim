@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { currentAccount } from "@/lib/wallet";
 import { formatUnits, parseUnits } from "viem";
 import {
   GIFT_ASSETS,
@@ -18,6 +19,8 @@ import {
   readRed,
   readSpawned,
   openAnother,
+  prizeOfRed,
+  allowTaiPerpCode,
   boothReady,
   sellPreview,
   setRedRule,
@@ -27,7 +30,6 @@ import {
   taskLine,
   taskStake,
   tradeRed,
-  shipPerpCode,
   tradedNow,
   perpNoted,
   perpRedState,
@@ -116,6 +118,7 @@ export function RedGift({
     SLOTS.map((slot) => blankRule(slot.chain, slot.lane)),
   );
   const [seen, setSeen] = useState(false);
+  const [miss, setMiss] = useState({ bsc: false, xlayer: false });
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [bad, setBad] = useState(false);
@@ -170,34 +173,52 @@ export function RedGift({
     if (!officialHere && lane === "official") setLane("volunteer");
   }, [officialHere, lane]);
 
+  const pullGen = useRef(0);
+  const flying = useRef(false);
   const reload = () => {
+    if (flying.current) return;
+    flying.current = true;
+    const gen = ++pullGen.current;
     void Promise.all([
       Promise.all(
         SLOTS.map((slot) =>
           readRed(slot.chain, account, slot.lane).catch(() => blankRule(slot.chain, slot.lane)),
         ),
       ),
-      readSpawned("xlayer", account).catch(() => [] as RedRule[]),
-      readSpawned("bsc", account).catch(() => [] as RedRule[]),
+      readSpawned("xlayer", account).then((rows) => ({ ok: true as const, rows })).catch(() => ({ ok: false as const, rows: [] as RedRule[] })),
+      readSpawned("bsc", account).then((rows) => ({ ok: true as const, rows })).catch(() => ({ ok: false as const, rows: [] as RedRule[] })),
     ]).then(([slots, xlayer, bsc]) => {
-      const rows: RedRule[] = [];
-      const seenAddr = new Set<string>();
-      for (const row of [...xlayer, ...bsc, ...slots]) {
-        const key = row.address.toLowerCase();
-        if (seenAddr.has(key)) continue;
-        seenAddr.add(key);
-        if (row.maker && giftDeployer(row.chain).toLowerCase() === row.maker.toLowerCase())
-          row.lane = "official";
-        rows.push(row);
-      }
-      setBooks(rows);
+      if (gen !== pullGen.current) return;
+      setBooks((prev) => {
+        const rows: RedRule[] = [];
+        const seenAddr = new Set<string>();
+        const take = (list: RedRule[]) => {
+          for (const row of list) {
+            const key = row.address.toLowerCase();
+            if (seenAddr.has(key)) continue;
+            seenAddr.add(key);
+            if (row.maker && giftDeployer(row.chain).toLowerCase() === row.maker.toLowerCase())
+              row.lane = "official";
+            rows.push(row);
+          }
+        };
+        take(xlayer.ok ? xlayer.rows : prev.filter((row) => row.chain === "xlayer"));
+        take(bsc.ok ? bsc.rows : prev.filter((row) => row.chain === "bsc"));
+        take(slots);
+        return rows;
+      });
+      setMiss({ bsc: !bsc.ok, xlayer: !xlayer.ok });
       setSeen(true);
+    }).finally(() => {
+      flying.current = false;
     });
   };
 
   useEffect(() => {
     if (!open) return;
     reload();
+    const id = window.setInterval(reload, 12_000);
+    return () => window.clearInterval(id);
   }, [open, account]);
   useEffect(() => {
     const rows = books.filter((book) => book.ready && book.asset);
@@ -278,11 +299,23 @@ export function RedGift({
             ? "这一份合约任务红包已停。发出的时候把已经平掉的旧仓也算进去了，不能再领。创建人可以取回还没领的奖金。"
             : "This perpetual red packet is stopped. It counted a position that was already closed, so it cannot be claimed. The creator can take back what is left.",
         );
+      else if (message === "begin")
+        setNote(
+          zh
+            ? "红包没有打进奖池。请确认奖金余额够这一份，并授权给这份新红包。不会把旧授权改成 0。"
+            : "The prize did not enter the packet. Check the balance and allow this new packet. An old allowance is not reset to zero.",
+        );
       else if (message === "stamp")
         setNote(
           zh
             ? "成交记录还没允许这一版。合约任务红包先不能新开。"
             : "This version is not allowed on the fill record yet. A perpetual red packet cannot be opened.",
+        );
+      else if (message === "tai-stamp")
+        setNote(
+          zh
+            ? "TAI 合约红包用的是单独一版。多签还没允许这一版，所以还开不了。BEM 和 UP 不受影响。连上多签后，在创建页点「允许 TAI 这一版」。"
+            : "The TAI perp packet is a separate version. The multisig has not allowed it yet, so it cannot open. BEM and UP are unchanged. Connect the multisig and tap Allow this TAI version.",
         );
       else if (message === "safe")
         setNote(zh ? "只有这条链的多签可以放上。" : "Only this chain's multisig can place it.");
@@ -603,21 +636,38 @@ export function RedGift({
             : "The wallet is opening. After 5 minutes one signature pays the prize. Keep the position open.",
         );
         await tradeRed(book.chain, from, book.lane, book.address);
-        if (book.prizeOf <= 0n) {
-          const text = book.asset ? `${giftText(book.fixedAmt, book.asset)} ${zh ? book.asset.zh : book.asset.en}` : "";
+        const owed = await prizeOfRed(book.chain, book.address, from);
+        if (owed > 0n) {
+          const got = await claimRed(book.chain, from, book.lane, book.address);
+          const text = book.asset
+            ? `${giftText(got.amount || book.fixedAmt, book.asset)} ${zh ? book.asset.zh : book.asset.en}`
+            : "";
           noteClaim(from, {
             chain: book.chain,
             lane: book.lane,
-            amount: book.asset ? giftText(book.fixedAmt, book.asset) : "",
+            amount: book.asset ? giftText(got.amount || book.fixedAmt, book.asset) : "",
             name: book.asset ? (zh ? book.asset.zh : book.asset.en) : "",
             at: Date.now(),
-            tx: "",
+            tx: got.hash,
           });
           setLogStamp((n) => n + 1);
           setSeal(null);
           setPop({ name: book.asset ? (zh ? book.asset.zh : book.asset.en) : "", amount: text });
           return "cheer" as const;
         }
+        const text = book.asset ? `${giftText(book.fixedAmt, book.asset)} ${zh ? book.asset.zh : book.asset.en}` : "";
+        noteClaim(from, {
+          chain: book.chain,
+          lane: book.lane,
+          amount: book.asset ? giftText(book.fixedAmt, book.asset) : "",
+          name: book.asset ? (zh ? book.asset.zh : book.asset.en) : "",
+          at: Date.now(),
+          tx: "",
+        });
+        setLogStamp((n) => n + 1);
+        setSeal(null);
+        setPop({ name: book.asset ? (zh ? book.asset.zh : book.asset.en) : "", amount: text });
+        return "cheer" as const;
       }
       setNote(
         zh
@@ -707,6 +757,8 @@ export function RedGift({
                 paid={paid}
                 now={now}
                 seen={seen}
+                miss={miss[pick]}
+                onPick={setPick}
                 info={info}
                 setInfo={setInfo}
                 busy={busy}
@@ -768,28 +820,6 @@ export function RedGift({
             </>
           ) : (
             <div className="mt-3">
-              {officialHere ? (
-                <button
-                  type="button"
-                  className="mb-2 min-h-11 w-full border border-gold text-sm"
-                  disabled={busy}
-                  onClick={() => {
-                    const chain = pick;
-                    void run(async () => {
-                      const from = await who();
-                      await shipPerpCode(chain, from);
-                      setNote(
-                        zh
-                          ? "这一链已允许新红包，同一对手可以多人领取。请换到另一条链的多签再点一次，然后另发一份新红包。"
-                          : "This chain now allows the new packet. The same counterparty can be claimed by each qualifying fill. Switch to the other chain's multisig and tap again, then send a new packet.",
-                      );
-                      return "ok" as const;
-                    });
-                  }}
-                >
-                  {zh ? "多签允许新红包" : "Allow the new packet"}
-                </button>
-              ) : null}
               {officialHere ? (
                 <div className="gift-seg mb-2">
                   <button type="button" data-on={lane === "volunteer" ? "1" : "0"} onClick={() => setLane("volunteer")}>
@@ -1018,6 +1048,8 @@ function ClaimBoard({
   paid,
   now,
   seen,
+  miss,
+  onPick,
   info,
   setInfo,
   busy,
@@ -1035,6 +1067,8 @@ function ClaimBoard({
   paid: Record<string, bigint | null>;
   now: number;
   seen: boolean;
+  miss: boolean;
+  onPick: (next: GiftChain) => void;
   info: string | null;
   setInfo: (v: string | null) => void;
   busy: boolean;
@@ -1071,7 +1105,16 @@ function ClaimBoard({
         book.endsAt > 0n &&
         stamp <= book.endsAt,
     )
-    .sort((a, b) => (a.endsAt < b.endsAt ? -1 : 1));
+    .sort((a, b) => (a.endsAt > b.endsAt ? -1 : 1));
+  const other = books.find(
+    (book) =>
+      book.chain !== chain &&
+      book.ready &&
+      book.asset &&
+      book.balance > 0n &&
+      book.endsAt > 0n &&
+      stamp <= book.endsAt,
+  );
   const done = books
     .filter(
       (book) =>
@@ -1083,11 +1126,6 @@ function ClaimBoard({
     .sort((a, b) => (a.endsAt > b.endsAt ? -1 : 1));
   return (
     <div className="mt-3 flex flex-col gap-3">
-      <p className="text-sm text-ink/70">
-        {zh
-          ? "已经发出的合约任务红包停用。当时把已经平掉的旧仓也算成新成交，所以不能再领。创建人可以取回剩下的奖金。"
-          : "Perpetual red packets already opened are stopped. They counted a position that was already closed, so they cannot be claimed. The creator can take back what is left."}
-      </p>
       <button
         type="button"
         className="flex min-h-11 w-full items-center justify-between text-base text-ink"
@@ -1118,17 +1156,32 @@ function ClaimBoard({
             />
           ))
         ) : (
+          <>
           <p className="text-center text-sm text-ink/70">
-            {seen
-              ? chain === "bsc"
+            {other
+              ? zh
+                ? `正在进行的红包在${other.chain === "bsc" ? " BSC" : " X Layer"}。点下面切换才能看到和领取。`
+                : `The open packet is on ${other.chain === "bsc" ? "BSC" : "X Layer"}. Switch to see it and claim.`
+              : miss
                 ? zh
-                  ? "BSC 还没有可领的红包。先在「发红包」放上发布台，再打入奖金。"
-                  : "BSC has nothing to claim yet. Place the desk under Send, then fund a prize."
-                : zh
-                  ? "这条链没有进行中的红包。"
-                  : "Nothing is open on this chain."
-              : ""}
+                  ? "列表没读出来。再打开一次红包。"
+                  : "The list did not load. Open the red packet again."
+                : seen
+                  ? chain === "bsc"
+                    ? zh
+                      ? "BSC 还没有可领的红包。"
+                      : "BSC has nothing to claim yet."
+                    : zh
+                      ? "这条链没有进行中的红包。"
+                      : "Nothing is open on this chain."
+                  : ""}
           </p>
+          {other ? (
+            <button type="button" className="min-h-11 w-full border border-gold text-sm" onClick={() => onPick(other.chain)}>
+              {zh ? `切换到${other.chain === "bsc" ? " BSC" : " X Layer"}` : `Switch to ${other.chain === "bsc" ? "BSC" : "X Layer"}`}
+            </button>
+          ) : null}
+          </>
         )
       ) : null}
       <button
@@ -1204,7 +1257,7 @@ function stampWhy(err: unknown, zh: boolean): string {
   if (message === "hold")
     return zh ? "已经盖过了。请保持仓位，5 分钟后再点领取。" : "It is already stamped. Keep the position open and claim after 5 minutes.";
   if (message === "code" || message === "stamp")
-    return zh ? "这版红包还没被允许盖章。创建人需要先放行这一版。" : "This packet version is not allowed to stamp yet. The creator has to allow it first.";
+    return zh ? "这版红包还没被允许盖章。" : "This packet version is not allowed to stamp yet.";
   if (message === "perp-side" || message === "task")
     return zh ? "成交方向或数量和红包不一致，盖不了。按红包上写的方向和保证金再成交一笔。" : "The side or the size does not match the packet. Fill the side and margin written on it.";
   if (message === "perp-margin" || message === "lev" || message === "margin")
@@ -1706,6 +1759,7 @@ function DeployerDesk({
   const total = payTotal(eachText, countText);
   const spot = Number(spotText);
   const ready = Boolean(total) && spot > 0;
+  const [allowNote, setAllowNote] = useState("");
   return (
     <div className="gift-form">
       <Wheel
@@ -1775,7 +1829,32 @@ function DeployerDesk({
       <Fold zh={zh}>
         <p>{taskLine(chain, task.token === "0x0000000000000000000000000000000000000000" ? 1n : BigInt(task.token), (() => { try { return parseUnits(spotText.trim() || "0", perp ? task.decimals : 18); } catch { return 0n; } })(), 0n, gate, zh)}</p>
         <p className="mt-1">{zh ? "确认后，这些奖金划入这一份红包。没领完的，到期后可以取回。" : "After you confirm, this prize is locked in the packet. What nobody claims can be taken back after it ends."}</p>
+        {task.id === "taiperp" ? (
+          <p className="mt-1">
+            {zh
+              ? "TAI 合约红包要多签先允许这一版，才开得出来。只允许 TAI 这一版，不改 BEM 和 UP。"
+              : "A TAI perp packet opens only after the multisig allows this version. That allow is only for TAI. BEM and UP stay as they are."}
+          </p>
+        ) : null}
       </Fold>
+      {task.id === "taiperp" && currentAccount()?.toLowerCase() === giftDeployer(chain).toLowerCase() ? (
+        <button
+          type="button"
+          className="mt-2 h-11 w-full border border-gold text-sm"
+          disabled={busy}
+          onClick={() => {
+            const who = currentAccount();
+            if (!who) return;
+            setAllowNote(zh ? "钱包正在打开。" : "The wallet is opening.");
+            void allowTaiPerpCode(who)
+              .then(() => setAllowNote(zh ? "已允许。可以再点确认打入。" : "Allowed. You can confirm the packet."))
+              .catch(() => setAllowNote(zh ? "没有允许。只有 BSC 多签能签这一下。" : "Not allowed. Only the BSC multisig can sign this."));
+          }}
+        >
+          {zh ? "允许 TAI 这一版" : "Allow this TAI version"}
+        </button>
+      ) : null}
+      {allowNote ? <p className="mt-2 text-xs text-ink/70">{allowNote}</p> : null}
       <button type="button" className="gift-go disabled:opacity-40" disabled={busy || !ready} onClick={onSave}>
         {placeDesk ? (zh ? "放上发布台" : "Place the desk") : (zh ? "确认打入" : "Confirm")}
       </button>

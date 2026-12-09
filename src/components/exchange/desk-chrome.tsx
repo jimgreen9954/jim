@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { bemPrice, bnbPrice, ercPrice, pretty, quoteBemBnb, quoteUpBem, quoteUpBnb, quoteUpUsd, quoteUpUsdt } from "@/lib/bsc";
+import { bemPrice, bnbPrice, ercPrice, pretty, quoteBemBnb, quoteTaiBem, quoteTaiUsdt, quoteUpBem, quoteUpBnb, quoteUpUsd, quoteUpUsdt } from "@/lib/bsc";
 import { CoinMark } from "@/components/exchange/coin-mark";
 import { okbPrice, quoteBemOkb } from "@/lib/okb";
 import { fabBemPrice, fabUsd } from "@/lib/fab";
@@ -18,13 +18,13 @@ export { PairChevron };
 
 export type TapePair = "usdt" | "bem" | "okb";
 export type SpotId = 0 | 1 | 2;
-export type PerpCoin = "bem" | "btc" | "eth" | "zec" | "up" | "tape" | "fab";
+export type PerpCoin = "bem" | "btc" | "eth" | "zec" | "up" | "tape" | "fab" | "tai";
 
 export type DeskView =
   | { kind: "tape"; market: SpotId; pair?: TapePair }
   | { kind: "hash" }
   | { kind: "otc"; market: SpotId }
-  | { kind: "pancake"; pair: "bem" | "bembnb" | "bemokb" | "upbnb" | "upbem" | "upusdt" | "bnb" | "okb" | "btc" | "eth" | "zec" | "xau" | "fab" | StockKey }
+  | { kind: "pancake"; pair: "bem" | "bembnb" | "bemokb" | "upbnb" | "upbem" | "upusdt" | "taibem" | "taiusdt" | "bnb" | "okb" | "btc" | "eth" | "zec" | "xau" | "fab" | StockKey }
   | { kind: "perp"; chain: Desk; coin: PerpCoin };
 
 type Tab = "all" | "perp" | "spot";
@@ -78,6 +78,26 @@ const ROWS: Row[] = [
     where: "Pancake · BSC",
     pin: true,
     find: "UP TapeUP",
+  },
+  {
+    id: "taiusdt",
+    view: { kind: "pancake", pair: "taiusdt" },
+    symbol: "TAI-USDT",
+    kind: "spot",
+    tag: "现货",
+    where: "内盘 · BSC",
+    pin: true,
+    find: "TAI TapeAI",
+  },
+  {
+    id: "taibem",
+    view: { kind: "pancake", pair: "taibem" },
+    symbol: "TAI-BEM",
+    kind: "spot",
+    tag: "现货",
+    where: "内盘 · BSC",
+    pin: true,
+    find: "TAI TapeAI",
   },
   {
     id: "fabspot",
@@ -213,6 +233,17 @@ const ROWS: Row[] = [
     pin: true,
     lev: marketLev("up"),
     find: "UP TapeUP",
+  },
+  {
+    id: "taiperp",
+    view: { kind: "perp", chain: "bsc", coin: "tai" },
+    symbol: "TAI-USDT",
+    kind: "perp",
+    tag: "永续",
+    where: "BSC",
+    pin: true,
+    lev: marketLev("tai"),
+    find: "TAI TapeAI",
   },
   {
     id: "tapeperp",
@@ -420,6 +451,16 @@ export function MarketSheet({
     quoteUpUsdt("sell", 10n ** 18n)
       .then((out) => write("upusdt", pretty(out, 18, 6)))
       .catch(() => undefined);
+    quoteTaiUsdt("sell", 10n ** 18n)
+      .then((out) => {
+        const text = pretty(out, 18, 6);
+        write("taiusdt", text);
+        write("taiperp", text);
+      })
+      .catch(() => undefined);
+    quoteTaiBem("sell", 10n ** 18n)
+      .then((out) => write("taibem", pretty(out, 8, 6)))
+      .catch(() => undefined);
     quoteUpUsd()
       .then((text) => {
         write("up", text);
@@ -457,6 +498,7 @@ export function MarketSheet({
         row.id !== "bem" &&
         row.id !== "bemx" &&
         row.id !== "tapeperp" &&
+        row.id !== "taiperp" &&
         !px[row.id]
       )
         return false;

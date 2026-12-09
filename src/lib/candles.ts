@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { pullPaper, type PaperFrame } from "@/lib/candle-book";
 import { pullBem, pullCoin, pullTape, pullXBem, type Candle, type CandleFrame } from "@/lib/bem-ohlcv";
+import { pullTaiCandles } from "@/lib/tai-candles";
 import { pullSpot, type SpotFrame, type SpotPair } from "@/lib/spot-ohlcv";
 import { STOCK_KEYS } from "@/lib/stocks";
 
@@ -33,6 +34,13 @@ export const getCoinCandles = createServerFn({ method: "GET" })
     frame: (frames.includes(input?.frame as CandleFrame) ? input?.frame : "1m") as CandleFrame,
   }))
   .handler(async ({ data }) => pullCoin(data.coin, data.frame));
+
+export const getTaiCandles = createServerFn({ method: "GET" })
+  .validator((input: { pair?: string; frame?: string }) => ({
+    pair: (input?.pair === "bem" ? "bem" : "usdt") as "usdt" | "bem",
+    frame: (frames.includes(input?.frame as CandleFrame) ? input?.frame : "1h") as CandleFrame,
+  }))
+  .handler(async ({ data }) => pullTaiCandles(data.pair, data.frame));
 
 const spotFrames: SpotFrame[] = ["1m", "5m", "15m", "1h", "1d"];
 

@@ -18,7 +18,7 @@ const zhBody: Section[] = [
  {
  h: "产品",
  ps: [
- "TAPELIQUID 是以晶圆为记账单位的交易所。现货和永续在交易台。铸造和流片在工房。TAPE 是唯一平台币，只在 X Layer。BEM 属于 TapeOut。",
+ "现货和永续在交易台。铸造和流片在工房。TAPE 是唯一平台币，只在 X Layer。BEM 属于 TapeOut。",
  "练习记录只在这台浏览器里。没有对应合约的事，页面不提供按钮。",
  ],
  },
@@ -34,8 +34,9 @@ const zhBody: Section[] = [
  h: "现货",
  ps: [
  "BSC 现货走 PancakeSwap。X Layer 的 OKB 走 PotatoSwap，付的是 USDT0（0x779Ded0c9e1022225f8E0630b35a9b54bE713736）。台费是付出金额的 0.20%，在池子手续费之外，和兑换在同一次确认里。失败则两边都不发生。",
+ "池子深度按当时报价逐档计算，每 15 秒重读，不是挂单。TAPE 用该池当时的库存，按恒定乘积算出最多 12 档，也不是挂单。",
  "UP 只在 BSC，走 tapeup.io 官方池 0xDf40529fa3E797c992272e27B811E59E5f1827Ae。这个池是代理，实现由 tapeup.io 更换。",
- "TAI 现货走内盘池 0x0B68BF3a5af7538F0013F79a3fe0427D3e231B08，代币是 0x60A764cc6d9242f272C5605BCF036Fc6A3F2EFbe。买入 50% 马上到账，50% 按 14 天释放，不会过期。卖出不受这条例限制。页面只授这一笔要用的数量给这个池，只扣签名人自己的币。",
+ "TAI 现货走内盘池 0x0B68BF3a5af7538F0013F79a3fe0427D3e231B08，代币是 0x60A764cc6d9242f272C5605BCF036Fc6A3F2EFbe。买入 50% 马上到账，50% 按 14 天释放，不会过期。卖出不受这条例限制。页面只授这一笔要用的数量给这个池。红包任务里的买入，立刻到账的一半进做任务的钱包，未释放的一半留在红包合约上。",
  "官方 TAPE 池 0x58eaD5b41Cfd3627791D439402dd65571c286484：编号 0 付出 BEM，编号 1 付出 OKB，没有 USDT0。换成 USDT0 要先拿到 OKB 再换。兑换前对不上收到的币就不上链。手续费进 0x823b9F6A93Ac44Ce5A469823A336c15b6117054D，不是多签。源码不在本仓库。旧池 0x96dA5acDf8Fb8d3A6Ab742871CEA6167694a8641 不再新加，到期才能取。",
  "工房订单簿按张卖电路，卖方实收 99.8%。日产能价是估算，没开工不是到账。",
  ],
@@ -43,10 +44,10 @@ const zhBody: Section[] = [
  {
  h: "永续",
  ps: [
- "保证金锁进所选链的合约。BSC 用 USDT，X Layer 用 USDT0。资金费每 8 小时结算，单次不超过 ±0.05%。亏到保证金大约一半可以强平。BEM 的强平剩余一半进保险、一半给调用的人，保险不能提取。UP、TAPE、FAB 的手续费和强平罚金留在保险金。",
- "比特币、ETH、ZEC 和 BSC 的 BEM 是 50 倍。UP、TAPE、FAB 按这一笔保证金：10 美元及以内 50 倍，100 美元及以内 20 倍，超过 100 美元 5 倍。自己的挂单自己不能吃。",
- "BSC 的 BEM、比特币、ETH、ZEC 读各自池子约 10 分钟均价。X Layer 的 BEM 用两口池的 10 分钟均价，现价和均价差过约 3% 不能新开，也不能强平。UP、TAPE、FAB 每 30 秒最多走动约 0.5%，再取 10 分钟均价，差过约 1% 只能平仓。谁都能调 sync()，只记价。仓位已经安全时，记价会清掉强平记录。",
- "全体可开名义取多签上限和保险金 × 20 里较小的。UP、TAPE、FAB 的保险金现在约 1，全体大约只能开 20 美元名义。TAI 账本 0x0a87B939F1AeE6cf1a788be92A1EF67c200DC6E4 已经在链上，标记 0xf70fAa4C82bF6F30DD5238102cE52deCeCd90562。它的保险金现在是 0，打进去之前开不了仓，上限 3000，不能取出。开仓只扣签名人自己的 USDT。多签上限仍是 3000。调低立即生效，调高要等 1 天。一个人一个方向最多是上限的五分之一。",
+ "保证金锁进所选链的合约。BSC 用 USDT，X Layer 用 USDT0。资金费每 8 小时结算，单次不超过 ±0.05%。亏到保证金大约一半可以强平。BEM 的强平剩余一半进保险、一半给调用的人，保险不能提取。UP、TAPE、FAB、TAI 的手续费和强平罚金留在保险金。",
+ "比特币、ETH、ZEC 和 BSC 的 BEM 是 50 倍。UP、TAPE、FAB、TAI 按这一笔保证金：10 美元及以内 50 倍，100 美元及以内 20 倍，超过 100 美元 5 倍。自己的挂单自己不能吃。",
+ "BSC 的 BEM、比特币、ETH、ZEC 读各自池子约 10 分钟均价。X Layer 的 BEM 用两口池的 10 分钟均价，现价和均价差过约 3% 不能新开，也不能强平。UP、TAPE、FAB、TAI 每 30 秒最多走动约 0.5%，再取 10 分钟均价，差过约 1% 只能平仓。谁都能调 sync()，只记价。仓位已经安全时，记价会清掉强平记录。",
+ "全体可开名义取多签上限和保险金 × 20 里较小的。UP、TAPE、FAB 的保险金以账本 insurance() 为准，页面保险金一栏显示当时的数。TAI 账本 0x0a87B939F1AeE6cf1a788be92A1EF67c200DC6E4 的保险金是 0，打进去之前开不了仓，上限 3000。多签上限仍是 3000。调低立即生效，调高要等 1 天。一个人一个方向最多是上限的五分之一。开仓只扣签名人自己的 USDT。",
  `旧 TapeMark 0xb4B2ee90D10ECfC7ed36A58e96e03074fA8731Eb 只挂在已停用的 ${PREV_XPERP}。那一本没有未平仓，也没有未撤挂单。`,
  ],
  },
@@ -78,7 +79,7 @@ const en: Section[] = [
  {
  h: "Product",
  ps: [
- "TAPELIQUID is an exchange that accounts in wafers. Spot and perpetuals are on the desk. Minting and tape-out are in the workshop. TAPE is the only platform coin, and only on X Layer. BEM belongs to TapeOut.",
+ "Spot and perpetuals are on the desk. Minting and tape-out are in the workshop. TAPE is the only platform coin, and only on X Layer. BEM belongs to TapeOut.",
  "A practice book stays in this browser. If there is no contract, the page has no button.",
  ],
  },
@@ -94,8 +95,9 @@ const en: Section[] = [
  h: "Spot",
  ps: [
  "BSC spot uses PancakeSwap. OKB on X Layer uses PotatoSwap and pays USDT0 (0x779Ded0c9e1022225f8E0630b35a9b54bE713736). The desk fee is 0.20% of the amount paid, on top of the pool fee, in the same confirmation. If it fails, neither side happens.",
+ "Pool depth is that pool's own quote at each size, reread every 15 seconds. It is not a resting order. TAPE depth walks that pool's reserves with constant product, at most 12 levels. That is not a resting order either.",
  "UP spot is only on BSC, through the tapeup.io pool 0xDf40529fa3E797c992272e27B811E59E5f1827Ae. That pool is a proxy. tapeup.io can change the implementation.",
- "TAI spot uses the inner pool 0x0B68BF3a5af7538F0013F79a3fe0427D3e231B08. The token is 0x60A764cc6d9242f272C5605BCF036Fc6A3F2EFbe. A buy fills 50% now and vests 50% over 14 days. It does not expire. A sell is not on that schedule. The page approves only that trade's amount, and only the signer's own tokens.",
+ "TAI spot uses the inner pool 0x0B68BF3a5af7538F0013F79a3fe0427D3e231B08. The token is 0x60A764cc6d9242f272C5605BCF036Fc6A3F2EFbe. A buy fills 50% now and vests 50% over 14 days. It does not expire. A sell is not on that schedule. The page approves only the amount of that trade to this pool. A red-packet buy pays the instant half to the trader. The vesting half stays on the packet.",
  "Official TAPE pool 0x58eaD5b41Cfd3627791D439402dd65571c286484: index 0 pays BEM, index 1 pays OKB. It does not pay USDT0. A sale into USDT0 takes OKB first, then converts it. The page does not send a swap whose received asset does not match. The fee goes to 0x823b9F6A93Ac44Ce5A469823A336c15b6117054D, not the multisig. Its source is not in this repository. The earlier pool 0x96dA5acDf8Fb8d3A6Ab742871CEA6167694a8641 takes no new deposit.",
  "The workshop book sells a circuit whole. The seller receives 99.8%. A day-price is an estimate, not a receipt.",
  ],
@@ -103,10 +105,10 @@ const en: Section[] = [
  {
  h: "Perpetuals",
  ps: [
- "Margin is locked in the contract on the chain you pick. BSC uses USDT. X Layer uses USDT0. Funding settles every 8 hours and is capped at ±0.05%. A position can be liquidated near half its margin. On BEM, half of what is left goes to insurance and half to the caller. Insurance cannot be withdrawn. On UP, TAPE and FAB, fees and the liquidation penalty stay in insurance.",
- "Bitcoin, ETH, ZEC and BSC BEM are 50×. UP, TAPE and FAB follow the margin of that call: 50× at 10 dollars and under, 20× at 100 dollars and under, 5× above 100. An order cannot fill itself.",
- "BSC BEM, Bitcoin, ETH and ZEC read about a 10-minute pool average. X Layer BEM averages two pools for 10 minutes. A gap past about 3% blocks a new open and a liquidation. UP, TAPE and FAB move at most about 0.5% every 30 seconds, then take a 10-minute average. A gap past about 1% blocks a new open and a liquidation. Anyone can call sync(). It only records a price. A safe position clears its liquidation mark.",
- "Open notional is the smaller of the multisig cap and insurance × 20. UP, TAPE and FAB insurance is about 1, so those books can open about 20 dollars. The TAI book 0x0a87B939F1AeE6cf1a788be92A1EF67c200DC6E4 is on chain. Its mark is 0xf70fAa4C82bF6F30DD5238102cE52deCeCd90562. Insurance is 0, so it cannot open until funded. The cap is 3000 and the insurance cannot be withdrawn. An open pulls only the signer's own USDT. A cut applies now. A raise waits one day. One address on one side stops at one fifth of the cap.",
+ "Margin is locked in the contract on the chain you pick. BSC uses USDT. X Layer uses USDT0. Funding settles every 8 hours and is capped at ±0.05%. A position can be liquidated near half its margin. On BEM, half of what is left goes to insurance and half to the caller. Insurance cannot be withdrawn. On UP, TAPE, FAB and TAI, fees and the liquidation penalty stay in insurance.",
+ "Bitcoin, ETH, ZEC and BSC BEM are 50×. UP, TAPE, FAB and TAI follow the margin of that call: 50× at 10 dollars and under, 20× at 100 dollars and under, 5× above 100. An order cannot fill itself.",
+ "BSC BEM, Bitcoin, ETH and ZEC read about a 10-minute pool average. X Layer BEM averages two pools for 10 minutes. A gap past about 3% blocks a new open and a liquidation. UP, TAPE, FAB and TAI move at most about 0.5% every 30 seconds, then take a 10-minute average. A gap past about 1% blocks a new open and a liquidation. Anyone can call sync(). It only records a price. A safe position clears its liquidation mark.",
+ "Open notional is the smaller of the multisig cap and insurance × 20. UP, TAPE and FAB insurance is whatever insurance() returns. The insurance row on the page shows that number. The TAI book 0x0a87B939F1AeE6cf1a788be92A1EF67c200DC6E4 has 0 insurance, so it cannot open until it is funded. Its cap is 3000. A cut applies now. A raise waits one day. One address on one side stops at one fifth of the cap. An open pulls only the signer's own USDT.",
  `The old TapeMark 0xb4B2ee90D10ECfC7ed36A58e96e03074fA8731Eb is used only by the retired book ${PREV_XPERP}. That book has no open position and no open order.`,
  ],
  },
@@ -307,16 +309,8 @@ export function Whitepaper() {
  <article className="min-w-0 overflow-x-hidden px-3 py-5 sm:px-6 lg:px-10">
  <p className="text-[11px] tracking-[0.22em] text-gold">TAPELIQUID</p>
  <h2 className="mt-2 max-w-3xl font-display text-3xl leading-tight sm:text-5xl">
- {zh ? "从这里开始使用 TAPELIQUID" : "Start here with TAPELIQUID"}
+ {zh ? "规则" : "Rules"}
  </h2>
- <details className="mt-4 max-w-2xl">
- <summary className="cursor-pointer text-sm font-medium">{zh ? "说明" : "Guide"}</summary>
- <p className="mt-3 text-sm leading-7 text-ink/75">
- {zh
- ? "先看清平台币、晶体管和电路，再做第一笔。说明只写已经能签名的规则。页面和合约不一致时，以这一页和链上合约为准。"
- : "Read the platform coin, the transistors, and the circuits before the first order. This page only states rules you can sign. If a screen disagrees with a contract, this page and the contract win."}
- </p>
- </details>
  <div className="mt-6 grid border border-gold/40 sm:grid-cols-3">
  {[
  [
@@ -356,14 +350,6 @@ export function Whitepaper() {
  </button>
  ))}
  </div>
- <details className="mt-4">
- <summary className="cursor-pointer text-sm font-medium">{zh ? "介绍" : "About"}</summary>
- <p className="mt-3 border border-gold/30 bg-card px-4 py-3 text-sm leading-6">
- {zh
- ? "TAPE 是唯一平台币，只在 X Layer。NAND 与 LATCH 是晶体管。电路按张交易，写明输入、输出和门数。BEM 属于 TapeOut 协议官方代表。"
- : "TAPE is the only platform coin, and only on X Layer. NAND and LATCH are the transistors. A circuit trades as one piece, with its inputs, outputs, and gates. BEM is the official representative of the TapeOut protocol."}
- </p>
- </details>
  <div id="paper-now" className="mt-8 grid scroll-mt-24 gap-4">
  <div className="overflow-x-auto border border-gold/30">
  <table className="w-full text-left text-sm">

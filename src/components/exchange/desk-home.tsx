@@ -61,6 +61,8 @@ export function sisterView(view: DeskView, side: "spot" | "perp"): DeskView {
         return { kind: "perp", chain: "bsc", coin: view.pair };
       if (view.pair === "upusdt" || view.pair === "upbnb" || view.pair === "upbem")
         return { kind: "perp", chain: "bsc", coin: "up" };
+      if (view.pair === "taiusdt" || view.pair === "taibem")
+        return { kind: "perp", chain: "bsc", coin: "tai" };
       if (view.pair === "fab") return { kind: "perp", chain: "xlayer", coin: "fab" };
       if (view.pair === "bem" || view.pair === "bembnb") return { kind: "perp", chain: "bsc", coin: "bem" };
       if (view.pair === "bemokb") return { kind: "perp", chain: "xlayer", coin: "bem" };
@@ -121,6 +123,9 @@ export function DeskHome({
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState<"all" | "perp" | "spot">("spot");
   const [lp, setLp] = useState(wantLp);
+  const [account, setAccount] = useState<string | null>(currentAccount());
+
+  useEffect(() => onAccount(setAccount), []);
 
   useEffect(() => {
     const onHome = (event: Event) => {

@@ -696,7 +696,7 @@ export function Kline({
           overflow="hidden"
           style={{ cursor: tool === "look" ? "grab" : "crosshair" }}
           role="img"
-          aria-label="BEM candlestick chart"
+          aria-label="candlestick chart"
           onPointerLeave={() => {
             setHover(null);
             setPy(null);
