@@ -17,7 +17,8 @@ const OFFICIAL = "0x2d44129d8ddb14ce5ac5ceebafa572eddd964c18";
 const BITMAP = "0x8ec346d8a7156776adfacba5dddb2ff9b308cb50";
 const YANG = "0xa11e739adf417ffe34e1eba75df2031499192b66";
 const LOYAL = "0x2b067593b4f9b0d26564c83f20e91b5d0e286dc6";
-const FOUNDATION = "0x04b649076a11819ef7ada36e02dd55e0923550ee";
+const OLD_FOUNDATION = "0x04b649076a11819ef7ada36e02dd55e0923550ee";
+const FOUNDATION = "0xb488b512b8d10cea5944ca2a1702cbd85fe84d7c";
 const XING = "0x876c3500883c072d6ea447e6e7c8f097aa7c7bc0";
 const RUHUA = "0x75c186ede5d0691d66bc932fd04f8e149d1f5fa5";
 const SUSSI = "0xb8bd12503918476a2785cf1617a0faf13aad771c";
@@ -47,7 +48,7 @@ const HOLDER_LABEL: Record<string, { name: string; tag: string }> = {
   [CHICKEN]: { name: "Ch!cken(TapeOut薄🐔版)", tag: "chicken" },
   [XIAO]: { name: "肖战羊", tag: "xiao" },
 };
-const HOLDER_RANK = [FOUNDER, MARTIAN, OFFICIAL, BITMAP, YANG, LOYAL, FOUNDATION, XING, RUHUA, SUSSI, ZHOU, YASI, CHENG, EASON, YW, CHICKEN, XIAO];
+const HOLDER_RANK = [FOUNDATION, FOUNDER, MARTIAN, OFFICIAL, BITMAP, YANG, LOYAL, XING, RUHUA, SUSSI, ZHOU, YASI, CHENG, EASON, YW, CHICKEN, XIAO];
 const GRANTS: { address: string; ids: number[] }[] = [
   { address: BITMAP, ids: Array.from({ length: 10 }, (_, index) => 370 + index) },
   { address: YANG, ids: Array.from({ length: 10 }, (_, index) => 380 + index) },
@@ -388,7 +389,7 @@ export function bootCpunk(
     }
     const pool = [...bags.entries()]
       .map(([address, ids]) => ({ address, ids }))
-      .filter((row) => row.ids.length > 0)
+      .filter((row) => row.ids.length > 0 && row.address !== OLD_FOUNDATION)
       .sort((a, b) => {
       const rank = (addr: string) => {
         const place = HOLDER_RANK.indexOf(addr);

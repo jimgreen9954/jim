@@ -71,6 +71,7 @@ const zhBody: Section[] = [
  h: "地址",
  ps: [
  "台费进该链多签。以前的池子和上一本永续仍进旧收费地址。活着的合约在下面的表。换下的本只平仓或只取款。",
+ "Circuit Punk 基金会地址是 0xb488b512b8d10cea5944ca2a1702cbd85fe84d7c。",
  ],
  },
 ];
@@ -132,6 +133,7 @@ const en: Section[] = [
  h: "Addresses",
  ps: [
  "Desk fees go to that chain's multisig. Older pools and the previous perpetual still pay the old fee address. Live contracts are in the table below. A replaced book only closes or only withdraws.",
+ "The Circuit Punk foundation address is 0xb488b512b8d10cea5944ca2a1702cbd85fe84d7c.",
  ],
  },
 ];
