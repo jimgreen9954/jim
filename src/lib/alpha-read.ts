@@ -1,4 +1,4 @@
-import { formatUnits, parseAbiItem, type Hex, type PublicClient } from "viem";
+import { createPublicClient, formatUnits, http, parseAbiItem, type Hex, type PublicClient } from "viem";
 import { bemPrice, bscClient, BSC } from "@/lib/bsc";
 import { OPEN_POOL, previewPool } from "@/lib/tape-open-swap";
 import { TAPE_BEM, TAPE_TOKEN } from "@/lib/tape-pool";
@@ -22,6 +22,11 @@ const HALF_HOUR = 30 * 60 * 1000;
 
 const bsc = bscClient;
 const xlayer = xClient;
+const bscLogs = createPublicClient({ transport: http("https://bsc.publicnode.com", { timeout: 20_000 }) });
+const X_SPAN = 3_600n;
+const B_SPAN = 20_000n;
+const X_CHUNK = 90n;
+const B_CHUNK = 2_500n;
 
 type Move = { id: string; ts: number; usd: number; kind: "tape" | "bem" | "pair"; side: "buy" | "sell" };
 
@@ -79,16 +84,40 @@ async function priceTape(bemPx: number): Promise<number> {
   }
 }
 
-async function newestIn(token: Hex, who: Hex, client: PublicClient, blocks: bigint): Promise<number | null> {
+async function pullLogs(client: PublicClient, token: Hex, who: Hex, side: "to" | "from", from: bigint, to: bigint, chunk: bigint) {
+  const width = chunk < 1n ? 1n : chunk;
+  const spans: Array<[bigint, bigint]> = [];
+  for (let start = from; start <= to; start += width) {
+    const end = start + width - 1n > to ? to : start + width - 1n;
+    spans.push([start, end]);
+  }
+  const rows = [];
+  for (let i = 0; i < spans.length; i += 4) {
+    const wave = spans.slice(i, i + 4);
+    const got = await Promise.all(
+      wave.map(async ([start, end]) => {
+        try {
+          return await client.getLogs({
+            address: token,
+            event: TRANSFER,
+            args: side === "to" ? { to: who } : { from: who },
+            fromBlock: start,
+            toBlock: end,
+          });
+        } catch {
+          return [];
+        }
+      }),
+    );
+    for (const list of got) rows.push(...list);
+  }
+  return rows;
+}
+
+async function newestIn(token: Hex, who: Hex, client: PublicClient, blocks: bigint, chunk: bigint): Promise<number | null> {
   const latest = await client.getBlockNumber();
   const from = latest > blocks ? latest - blocks : 0n;
-  const logs = await client.getLogs({
-    address: token,
-    event: TRANSFER,
-    args: { to: who },
-    fromBlock: from,
-    toBlock: latest,
-  });
+  const logs = await pullLogs(client, token, who, "to", from, latest, chunk);
   if (logs.length === 0) return null;
   const last = logs[logs.length - 1];
   if (!last) return null;
@@ -106,13 +135,14 @@ async function movesOf(
   pool: Hex | null,
   span: bigint,
   fromBlock?: bigint,
+  chunk = X_CHUNK,
 ): Promise<{ moves: Move[]; toBlock: bigint }> {
   if (!(px > 0)) return { moves: [], toBlock: await client.getBlockNumber() };
   const latest = await client.getBlockNumber();
   const from = fromBlock != null ? (fromBlock > latest ? latest : fromBlock) : latest > span ? latest - span : 0n;
   const [inn, out] = await Promise.all([
-    client.getLogs({ address: token, event: TRANSFER, args: { to: who }, fromBlock: from, toBlock: latest }),
-    client.getLogs({ address: token, event: TRANSFER, args: { from: who }, fromBlock: from, toBlock: latest }),
+    pullLogs(client, token, who, "to", from, latest, chunk),
+    pullLogs(client, token, who, "from", from, latest, chunk),
   ]);
   const blocks = new Map<bigint, number>();
   const need = [...inn, ...out].map((row) => row.blockNumber);
@@ -161,12 +191,10 @@ export async function readAlpha(account: string): Promise<AlphaRead> {
   let moves: Move[] = [];
   let spanNote = "买入只扫到节点允许的最近区块";
   try {
-    const spanX = 400_000n;
-    const spanB = 400_000n;
     const parts = await Promise.all([
-      movesOf(TAPE_TOKEN, who, xlayer, "tape", 8, tapePx, OPEN_POOL, spanX),
-      movesOf(TAPE_BEM, who, xlayer, "bem", 8, bemPx, null, spanX),
-      movesOf(BSC.bem, who, bsc, "bem", 8, bemPx, null, spanB),
+      movesOf(TAPE_TOKEN, who, xlayer, "tape", 8, tapePx, OPEN_POOL, X_SPAN, undefined, X_CHUNK),
+      movesOf(TAPE_BEM, who, xlayer, "bem", 8, bemPx, null, X_SPAN, undefined, X_CHUNK),
+      movesOf(BSC.bem, who, bscLogs, "bem", 8, bemPx, null, B_SPAN, undefined, B_CHUNK),
     ]);
     moves = parts.flatMap((part) => part.moves);
     const seen = new Set<string>();
@@ -176,16 +204,16 @@ export async function readAlpha(account: string): Promise<AlphaRead> {
       xBlock: parts[0].toBlock > parts[1].toBlock ? parts[0].toBlock : parts[1].toBlock,
       bBlock: parts[2].toBlock,
     });
-    spanNote = "买入来自 X Layer 与 BSC 上最近约 40 万个区块里的转入";
+    spanNote = "X Layer 的买入只读最近约 1 小时，BSC 读最近约 2 万个区块。更早的不算。";
   } catch {
     notes.push("买入记录这次没读全，交易量先按 0。");
   }
   let lastIn: number | null = null;
   try {
     const marks = await Promise.all([
-      newestIn(TAPE_TOKEN, who, xlayer, 20_000n),
-      newestIn(TAPE_BEM, who, xlayer, 20_000n),
-      newestIn(BSC.bem, who, bsc, 20_000n),
+      newestIn(TAPE_TOKEN, who, xlayer, X_SPAN, X_CHUNK),
+      newestIn(TAPE_BEM, who, xlayer, X_SPAN, X_CHUNK),
+      newestIn(BSC.bem, who, bscLogs, B_SPAN, B_CHUNK),
     ]);
     lastIn = marks.reduce<number | null>((best, ts) => (ts != null && (best == null || ts > best) ? ts : best), null);
   } catch {
@@ -279,9 +307,9 @@ export async function refreshHold(account: string, prev: AlphaRead): Promise<Alp
   if (book.xBlock > 0n) {
     try {
       const parts = await Promise.all([
-        movesOf(TAPE_TOKEN, who, xlayer, "tape", 8, tapePx, OPEN_POOL, 0n, book.xBlock + 1n),
-        movesOf(TAPE_BEM, who, xlayer, "bem", 8, bemPx, null, 0n, book.xBlock + 1n),
-        movesOf(BSC.bem, who, bsc, "bem", 8, bemPx, null, 0n, book.bBlock > 0n ? book.bBlock + 1n : undefined),
+        movesOf(TAPE_TOKEN, who, xlayer, "tape", 8, tapePx, OPEN_POOL, 0n, book.xBlock + 1n, X_CHUNK),
+        movesOf(TAPE_BEM, who, xlayer, "bem", 8, bemPx, null, 0n, book.xBlock + 1n, X_CHUNK),
+        movesOf(BSC.bem, who, bscLogs, "bem", 8, bemPx, null, 0n, book.bBlock > 0n ? book.bBlock + 1n : undefined, B_CHUNK),
       ]);
       const seen = new Set(book.moves.map((row) => row.id));
       for (const part of parts) {
@@ -301,9 +329,9 @@ export async function refreshHold(account: string, prev: AlphaRead): Promise<Alp
   let lastIn = prev.lastIn;
   try {
     const marks = await Promise.all([
-      newestIn(TAPE_TOKEN, who, xlayer, 20_000n),
-      newestIn(TAPE_BEM, who, xlayer, 20_000n),
-      newestIn(BSC.bem, who, bsc, 20_000n),
+      newestIn(TAPE_TOKEN, who, xlayer, X_SPAN, X_CHUNK),
+      newestIn(TAPE_BEM, who, xlayer, X_SPAN, X_CHUNK),
+      newestIn(BSC.bem, who, bscLogs, B_SPAN, B_CHUNK),
     ]);
     lastIn = marks.reduce<number | null>((best, ts) => (ts != null && (best == null || ts > best) ? ts : best), null);
   } catch {

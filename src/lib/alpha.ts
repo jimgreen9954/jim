@@ -66,6 +66,37 @@ export function sumPoints(days: AlphaDay[]): number {
   return Math.round(days.reduce((sum, day) => sum + day.total, 0) * 10) / 10;
 }
 
+export function netPoints(gross: number, spent: number): number {
+  return Math.max(0, Math.round((gross - spent) * 10) / 10);
+}
+
+/** A successful claim adds the campaign cost. It does not wipe the whole score. */
+export function spentAfterClaim(spent: number, cost: number): number {
+  return Math.round((spent + cost) * 10) / 10;
+}
+
+export type ClaimBlock = "ok" | "low" | "taken" | "full" | "empty" | "closed";
+
+/** The page blocks a claim before any wallet popup. Points are the net score. */
+export function claimBlock(input: {
+  points: number;
+  min: number;
+  cost: number;
+  taken: boolean;
+  filled: number;
+  slots: number;
+  remaining: bigint;
+  each: bigint;
+  live: boolean;
+}): ClaimBlock {
+  if (!input.live || input.slots <= 0) return "closed";
+  if (input.taken) return "taken";
+  if (input.filled >= input.slots) return "full";
+  if (input.each <= 0n || input.remaining < input.each) return "empty";
+  if (!(input.points >= input.min) || input.points + 1e-9 < input.cost) return "low";
+  return "ok";
+}
+
 export function utcDay(ts: number): string {
   return new Date(ts).toISOString().slice(0, 10);
 }
