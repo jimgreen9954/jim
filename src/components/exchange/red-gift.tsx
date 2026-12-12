@@ -20,7 +20,6 @@ import {
   readSpawned,
   openAnother,
   prizeOfRed,
-  allowTaiPerpCode,
   boothReady,
   sellPreview,
   setRedRule,
@@ -314,8 +313,8 @@ export function RedGift({
       else if (message === "tai-stamp")
         setNote(
           zh
-            ? "TAI 合约红包用的是单独一版。多签还没允许这一版，所以还开不了。BEM 和 UP 不受影响。连上多签后，在创建页点「允许 TAI 这一版」。"
-            : "The TAI perp packet is a separate version. The multisig has not allowed it yet, so it cannot open. BEM and UP are unchanged. Connect the multisig and tap Allow this TAI version.",
+            ? "TAI 合约红包这一版还没在章上。BEM 和 UP 不受影响。"
+            : "This TAI perp packet version is not stamped. BEM and UP are unchanged.",
         );
       else if (message === "safe")
         setNote(zh ? "只有这条链的多签可以放上。" : "Only this chain's multisig can place it.");
@@ -1759,7 +1758,6 @@ function DeployerDesk({
   const total = payTotal(eachText, countText);
   const spot = Number(spotText);
   const ready = Boolean(total) && spot > 0;
-  const [allowNote, setAllowNote] = useState("");
   return (
     <div className="gift-form">
       <Wheel
@@ -1829,32 +1827,7 @@ function DeployerDesk({
       <Fold zh={zh}>
         <p>{taskLine(chain, task.token === "0x0000000000000000000000000000000000000000" ? 1n : BigInt(task.token), (() => { try { return parseUnits(spotText.trim() || "0", perp ? task.decimals : 18); } catch { return 0n; } })(), 0n, gate, zh)}</p>
         <p className="mt-1">{zh ? "确认后，这些奖金划入这一份红包。没领完的，到期后可以取回。" : "After you confirm, this prize is locked in the packet. What nobody claims can be taken back after it ends."}</p>
-        {task.id === "taiperp" ? (
-          <p className="mt-1">
-            {zh
-              ? "TAI 合约红包要多签先允许这一版，才开得出来。只允许 TAI 这一版，不改 BEM 和 UP。"
-              : "A TAI perp packet opens only after the multisig allows this version. That allow is only for TAI. BEM and UP stay as they are."}
-          </p>
-        ) : null}
       </Fold>
-      {task.id === "taiperp" && currentAccount()?.toLowerCase() === giftDeployer(chain).toLowerCase() ? (
-        <button
-          type="button"
-          className="mt-2 h-11 w-full border border-gold text-sm"
-          disabled={busy}
-          onClick={() => {
-            const who = currentAccount();
-            if (!who) return;
-            setAllowNote(zh ? "钱包正在打开。" : "The wallet is opening.");
-            void allowTaiPerpCode(who)
-              .then(() => setAllowNote(zh ? "已允许。可以再点确认打入。" : "Allowed. You can confirm the packet."))
-              .catch(() => setAllowNote(zh ? "没有允许。只有 BSC 多签能签这一下。" : "Not allowed. Only the BSC multisig can sign this."));
-          }}
-        >
-          {zh ? "允许 TAI 这一版" : "Allow this TAI version"}
-        </button>
-      ) : null}
-      {allowNote ? <p className="mt-2 text-xs text-ink/70">{allowNote}</p> : null}
       <button type="button" className="gift-go disabled:opacity-40" disabled={busy || !ready} onClick={onSave}>
         {placeDesk ? (zh ? "放上发布台" : "Place the desk") : (zh ? "确认打入" : "Confirm")}
       </button>

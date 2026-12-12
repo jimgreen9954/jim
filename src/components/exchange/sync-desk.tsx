@@ -117,8 +117,8 @@ export function SyncDesk({ zh }: { zh: boolean }) {
             <div className="mt-2 grid gap-2 text-xs leading-5 text-ink/70">
               <p>
                 {zh
-                  ? "这是 UP、TAPE、FAB、TAI 交易合约的公共保险金，不是跟单金库的份额。存进去没有份额，也不能取回。TAI 用 BSC 的 USDT，现在保险金是 0，打进去之前开不了仓。"
-                  : "This is the shared insurance of the UP, TAPE, FAB and TAI books. It is not a copy-vault share. A deposit mints no shares and cannot be withdrawn. TAI uses BSC USDT. Its insurance is 0, so opens wait until it is funded."}
+                  ? "这是 UP、TAPE、FAB、TAI 交易合约的公共保险金，不是跟单金库的份额。存进去没有份额，也不能取回。TAI 用 BSC 的 USDT。账本 0x0a87B939F1AeE6cf1a788be92A1EF67c200DC6E4 现在有 20 USDT 保险金，全体可开名义是 400。"
+                  : "This is the shared insurance of the UP, TAPE, FAB and TAI books. It is not a copy-vault share. A deposit mints no shares and cannot be withdrawn. TAI uses BSC USDT. Book 0x0a87B939F1AeE6cf1a788be92A1EF67c200DC6E4 now holds 20 USDT of insurance, so open notional is 400."}
               </p>
               <p>
                 {zh

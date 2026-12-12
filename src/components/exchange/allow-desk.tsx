@@ -18,7 +18,7 @@ import { OPEN_POOL } from "@/lib/tape-open-swap";
 import { TAPE_TOKEN } from "@/lib/tape-pool";
 import { UP_POOL } from "@/lib/up-official";
 import { TAI_POOL } from "@/lib/tai-official";
-import { taiBookAddr } from "@/lib/tai-ship";
+import { TAI_BOOK } from "@/lib/tai-ship";
 import { useExchange } from "@/lib/exchange-store";
 import { xClient } from "@/lib/xlayer";
 import { currentAccount, ensureProvider, onAccount, switchDeskChain } from "@/lib/wallet";
@@ -71,6 +71,7 @@ const ROWS: Row[] = [
   { id: "bsc-eth-perp", chain: 56, what: "合约", token: BSC.usdt, symbol: "USDT", spender: ETH_COIN_BOOK, who: "ETH 合约" },
   { id: "bsc-zec-perp", chain: 56, what: "合约", token: BSC.usdt, symbol: "USDT", spender: ZEC_COIN_BOOK, who: "ZEC 合约" },
   { id: "bsc-up-perp", chain: 56, what: "合约", token: BSC.usdt, symbol: "USDT", spender: UP_COIN_BOOK, who: "UP 合约" },
+  { id: "bsc-tai-perp", chain: 56, what: "合约", token: BSC.usdt, symbol: "USDT", spender: TAI_BOOK, who: "TAI 合约" },
   { id: "x-usdt-spot", chain: 196, what: "现货", token: OKB.usdt, symbol: "USDT0", spender: OKB.router, who: "现货路由" },
   { id: "x-bem-v3", chain: 196, what: "现货", token: FAB_BEM, symbol: "BEM", spender: X_V3, who: "BEM/OKB" },
   { id: "x-okb-bem", chain: 196, what: "现货", token: OKB.wokb, symbol: "OKB", spender: X_V3, who: "BEM/OKB" },
@@ -88,15 +89,6 @@ const ROWS: Row[] = [
   { id: "x-tape-perp", chain: 196, what: "合约", token: OKB.usdt, symbol: "USDT0", spender: TAPE_COIN_BOOK, who: "TAPE 合约" },
   { id: "x-fab-perp", chain: 196, what: "合约", token: OKB.usdt, symbol: "USDT0", spender: FAB_COIN_BOOK, who: "FAB 合约" },
 ];
-
-function allowRows(): Row[] {
-  const book = taiBookAddr();
-  if (!/^0x[a-fA-F0-9]{40}$/.test(book)) return ROWS;
-  return [
-    ...ROWS,
-    { id: "bsc-tai-perp", chain: 56, what: "合约", token: BSC.usdt, symbol: "USDT", spender: book as Hex, who: "TAI 合约" },
-  ];
-}
 
 function clientOf(chain: 56 | 196) {
   return chain === 56 ? bscClient : xClient;
@@ -126,7 +118,7 @@ export function AllowDesk() {
       const exp: Record<string, bigint> = {};
       const dec: Record<string, number> = {};
       await Promise.all(
-        allowRows().map(async (row) => {
+        ROWS.map(async (row) => {
           const c = clientOf(row.chain);
           try {
             if (dec[row.token] == null) {
@@ -224,7 +216,7 @@ export function AllowDesk() {
       </p>
       {!account ? <p className="mt-3 text-sm text-ink/70">{zh ? "先登录。" : "Log in first."}</p> : null}
       <ul className="mt-3 divide-y divide-gold/30 border border-gold/40">
-        {allowRows().map((row) => (
+        {ROWS.map((row) => (
           <li key={row.id} className="flex flex-wrap items-center gap-2 px-2 py-2 text-sm">
             <span className="w-16 shrink-0 text-xs text-ink/55">{row.chain === 56 ? "BSC" : "X Layer"}</span>
             <span className="min-w-0 flex-1">
