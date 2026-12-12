@@ -68,6 +68,16 @@ const zhBody: Section[] = [
  ],
  },
  {
+ h: "ALPHA",
+ ps: [
+ "顶栏 ALPHA。只算当前这一个地址。每天 = 持仓分 + 买入分 + 生态加分。总分是最近 14 个 UTC 日相加，最早的一天在第 15 天掉出。页面没有每天 23:59:59 的快照，过去几天的持仓用现在的余额。",
+ "持仓是 X Layer 的 TAPE，加上 X Layer 和 BSC 的 BEM，按当时池价换成美元。不到 5 美元是 0，当天买入分也是 0。5 起 1 分，20 起 2 分，100 起 3 分，500 起 4 分。读到的最近一笔转入不满 2 小时，当天不计持仓分。读不到转入时间，就按现在的余额计。",
+ "买入只算转入的 TAPE 或 BEM，卖出不加分。满 0.5 美元起，基础分是 floor(log2(金额 / 0.5)) + 1。TAPE ×1.5，BEM ×1。从官方 TAPE 池 0x58eaD5b41Cfd3627791D439402dd65571c286484 转来的 TAPE 再 ×1.2。买入分一天最多 20。当天买入超过 80 笔，买入分打五折。同一个 30 分钟里，卖出超过该段买入一半的部分从买入金额里去掉。扫的是两条链最近约 40 万个区块，没扫到就当 0。",
+ "有 NAND、LATCH 或已开工电路，每天 +0.5。Circuit Punk 只取持有的最高一级：普通 +0.5，少见 +1，稀有、史诗、传说 +1.5。持仓为 0 也加。红包的 +3，以及关联钱包合并，这页还没做，记 0。",
+ "「验证资产」按链上余额重算。之后大约每 8 秒重读余额，并把新的转入补进同一份积分。门槛写的是 100 分，每次 10 分，24 小时内确认。奖池合约还没部署，这页不扣分，也不打币。",
+ ],
+ },
+ {
  h: "地址",
  ps: [
  "台费进该链多签。以前的池子和上一本永续仍进旧收费地址。活着的合约在下面的表。换下的本只平仓或只取款。",
@@ -130,6 +140,16 @@ const en: Section[] = [
  ],
  },
  {
+ h: "ALPHA",
+ ps: [
+ "ALPHA is in the top bar. It counts only the connected address. A day is holding points plus buy points plus extras. The total is the last 14 UTC days. The oldest day drops off on day 15. The page does not store a 23:59:59 snapshot. Past days use the balance now.",
+ "Holdings are TAPE on X Layer plus BEM on X Layer and BSC, priced from the pool at that moment. Under 5 dollars is 0, and that day's buy points are 0. From 5 is 1, from 20 is 2, from 100 is 3, from 500 is 4. If the latest inbound the page can see is under 2 hours old, that day has no holding points. If the inbound time cannot be read, the balance now is used.",
+ "Buys count TAPE or BEM received. A sale adds nothing. From 0.5 dollars, the base is floor(log2(amount / 0.5)) + 1. TAPE ×1.5. BEM ×1. TAPE received from the official pool 0x58eaD5b41Cfd3627791D439402dd65571c286484 is ×1.2 more. Buy points stop at 20 a day. More than 80 buys in a day halves them. Inside one 30-minute bucket, the part of a buy hedged past half is removed. The scan is about the last 400,000 blocks on each chain. What is not scanned counts as 0.",
+ "NAND, LATCH, or a started circuit is +0.5 a day. A Circuit Punk uses only the highest held tier: common +0.5, uncommon +1, rare, epic, or legendary +1.5. Extras still count at zero holdings. The +3 for a red packet, and merging linked wallets, are not done on this page. They score 0.",
+ "Verify assets recounts from the chain balances. About every 8 seconds the page rereads balances and adds new receipts to the same score. The written threshold is 100 points, 10 points a claim, confirmed within 24 hours. No prize-pool contract is deployed. This page does not spend points or send coins.",
+ ],
+ },
+ {
  h: "Addresses",
  ps: [
  "Desk fees go to that chain's multisig. Older pools and the previous perpetual still pay the old fee address. Live contracts are in the table below. A replaced book only closes or only withdraws.",
@@ -156,6 +176,10 @@ const specZh = [
  "Circuit Punk 合成卡",
  "先在 nft.tapeliquid.net 确定。再去 app.tapeliquid.net 交易。每月领一次，次月 7 天内，先到先得。铜片 0.16/0.14，银盖 0.12/0.10，金线 0.08/0.06，极紫外 0.06/0.04，仿极紫外 0.08",
  ],
+ ["ALPHA 窗口", "14 个 UTC 日。没有每日快照，持仓用现在的余额"],
+ ["ALPHA 持仓", "TAPE + BEM。不到 5 美元是 0，当天买入分也是 0。5 起 1，20 起 2，100 起 3，500 起 4"],
+ ["ALPHA 买入", "只计买入。TAPE ×1.5，BEM ×1，官方池转入的 TAPE 再 ×1.2。一天最多 20"],
+ ["ALPHA 兑换", "门槛 100，每次 10。奖池未部署，页面不扣分也不打币"],
 ];
 
 const specEn = [
@@ -185,6 +209,10 @@ const specEn = [
  "Circuit Punk card",
  "Confirm at nft.tapeliquid.net first, then trade at app.tapeliquid.net. Claim once a month, within the first 7 days, first come first served. Copper 0.16/0.14, silver 0.12/0.10, gold 0.08/0.06, EUV 0.06/0.04, faux 0.08",
  ],
+ ["ALPHA window", "14 UTC days. No daily snapshot. Holdings use the balance now"],
+ ["ALPHA holdings", "TAPE + BEM. Under $5 is 0 and that day's buys are 0. From $5 is 1, $20 is 2, $100 is 3, $500 is 4"],
+ ["ALPHA buys", "Buys only. TAPE ×1.5, BEM ×1, TAPE from the official pool ×1.2 more. Cap 20 a day"],
+ ["ALPHA claim", "Threshold 100, 10 a claim. No pool is deployed, so the page does not spend points or send coins"],
 ];
 
 const nowZh = [

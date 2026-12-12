@@ -25,7 +25,7 @@ const InviteDock = lazy(() =>
   import("@/components/exchange/header-docks").then((m) => ({ default: m.InviteDock })),
 );
 
-type Floor = "desk" | "paper" | "shop" | "rules" | "allow" | "canvas" | "me" | "mine";
+type Floor = "desk" | "paper" | "shop" | "rules" | "allow" | "alpha" | "canvas" | "me" | "mine";
 type DeskTab = "spot" | "perp";
 type ShopTab = "gate" | "chips" | "circuits" | "book";
 
@@ -46,6 +46,9 @@ const Whitepaper = lazy(() =>
 );
 const AllowDesk = lazy(() =>
   import("@/components/exchange/allow-desk").then((m) => ({ default: m.AllowDesk })),
+);
+const AlphaDesk = lazy(() =>
+  import("@/components/exchange/alpha-desk").then((m) => ({ default: m.AlphaDesk })),
 );
 const TapeCanvas = lazy(() =>
   import("@/components/exchange/tape-canvas").then((m) => ({ default: m.TapeCanvas })),
@@ -147,6 +150,7 @@ export function Exchange({
       if (named === "gift") setGiftOpen(true);
       if (named === "brief" || named === "rules") setFloor("rules");
       if (named === "allow") setFloor("allow");
+      if (named === "alpha") setFloor("alpha");
     };
     apply();
     window.addEventListener("hashchange", apply);
@@ -213,6 +217,11 @@ export function Exchange({
             {floor === "allow" ? (
               <Suspense fallback={null}>
                 <AllowDesk />
+              </Suspense>
+            ) : null}
+            {floor === "alpha" ? (
+              <Suspense fallback={null}>
+                <AlphaDesk />
               </Suspense>
             ) : null}
           </div>
@@ -670,6 +679,7 @@ function Header({
           ) : null}
           {item(zh ? "规则" : "Rules", floor === "rules", () => go("rules", "rules"))}
           {item(zh ? "授权" : "Allow", floor === "allow", () => go("allow", "allow"))}
+          {item("ALPHA", floor === "alpha", () => go("alpha", "alpha"))}
         </nav>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <ChainSwitch onJump={openDesk} />
@@ -748,6 +758,7 @@ function Header({
                 </div>
                 {row(zh ? "文档" : "Docs", floor === "rules", () => go("rules", "rules"))}
                 {row(zh ? "授权" : "Allow", floor === "allow", () => go("allow", "allow"))}
+                {row("ALPHA", floor === "alpha", () => go("alpha", "alpha"))}
                 <div className="mx-4 my-2 border-t border-white/10" />
                 {row(zh ? "工房" : "Workshop", floor === "shop" && shop === "book", () => {
                   setShop("book");
