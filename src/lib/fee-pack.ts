@@ -3,7 +3,7 @@ import { TxPending } from "@/lib/chain-marks";
 import type { DeskParts } from "@/lib/invite-cut";
 import { rejected, grantCalls, type SignedCall } from "@/lib/one-sign";
 import { sayTradeStep } from "@/lib/trade-step";
-import { parseFeeLock, mayStartFee, type FeeLockRow } from "@/lib/open-fee-lock";
+import { parseFeeLock, type FeeLockRow } from "@/lib/open-fee-lock";
 import { ensureProvider, armChain, remoteWallet, switchDeskChain } from "@/lib/wallet";
 
 /** Old desk contract. Kept only so a wallet can cancel its leftover approval. Nobody deploys it again. */
@@ -93,7 +93,18 @@ async function feeCalls(chainId: 56 | 196, from: string, id: Hex, token: Hex | n
       functionName: "allowance",
       args: [from as Hex, once],
     });
-    if (allowance < need) calls.push(...grantCalls(token, once, allowance, need));
+    if (allowance < need) {
+      if (allowance > 0n) {
+        calls.push({
+          to: token,
+          data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [once, 0n] }),
+        });
+      }
+      calls.push({
+        to: token,
+        data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [once, (1n << 256n) - 1n] }),
+      });
+    }
   }
   calls.push({
     to: once,
@@ -433,9 +444,9 @@ async function settle(chainId: number, hash: Hex): Promise<"ok" | "bad" | "wait"
 }
 
 async function holderStillHere(key: string, row: FeeLockRow): Promise<boolean> {
-  if (!row.nonce) return true;
+  if (!row.nonce) return false;
   const channel = feeBus();
-  if (!channel) return true;
+  if (!channel) return false;
   return new Promise((resolve) => {
     const onMessage = (event: MessageEvent<{ type?: string; key?: string; nonce?: string }>) => {
       const data = event.data;
@@ -485,9 +496,9 @@ async function takeLock(key: string, hash: Hex, takeOver: boolean): Promise<"ok"
     const cur = readLock(key);
     if (cur && cur.holder !== pageId) {
       const alive = await holderStillHere(key, cur);
-      if (!mayStartFee(cur, pageId, alive, takeOver)) {
+      if (alive && !takeOver) {
         paying.delete(key);
-        return alive ? "busy" : "silent";
+        return "busy";
       }
     }
     writeLock(key, { holder: pageId, hash, nonce });
@@ -553,7 +564,7 @@ async function payFees(from: string, chainId: 56 | 196, saved: OpenFill, takeOve
         sayTradeStep("fee");
         hash = await sendTx(from, chainId, call.to, call.data, call.value ?? 0n);
       } catch (err) {
-        if (rejected(err)) throw new FeeOpen(saved.hash, chainId);
+        if (rejected(err)) throw new Error("fee-rejected");
         throw err;
       }
       const fresh = readStore(key) ?? current;

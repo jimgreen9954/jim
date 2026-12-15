@@ -41,6 +41,7 @@ import { HashWallet } from "@/components/exchange/share-spot";
 import { listSplitPieces, readShareSeats, transferShare } from "@/lib/circuit-split";
 import { FeePass } from "@/components/exchange/fee-pass";
 import { RedGift } from "@/components/exchange/red-gift";
+import { readTaiRelease, transferTaiAsset, TAI_POOL } from "@/lib/tai-official";
 import { tapeText } from "@/lib/tape-mine";
 import { DESK_LOCK, LOCK_TOKENS, lockLeft, revokeLock } from "@/lib/fee-pack";
 
@@ -87,6 +88,7 @@ type Worth = {
   token?: string;
   decimals?: number;
   raw?: bigint;
+  note?: string;
   chipId?: 0 | 1;
   ours?: boolean;
   shareId?: string;
@@ -344,7 +346,7 @@ export function AccountCenter({ giftOpen = false }: { giftOpen?: boolean }) {
     const load = async () => {
       const mine = ++flight;
       const keys = Object.keys(ERC_BOOKS) as ErcKey[];
-      const [bal, purse, bemRaw, bnbRaw, okbRaw, ercBal, pool, mark, upRaw, taiRaw, upPx, taiPx] = await Promise.all([
+      const [bal, purse, bemRaw, bnbRaw, okbRaw, ercBal, pool, mark, upRaw, taiRaw, taiBook, upPx, taiPx] = await Promise.all([
         readBalances(account).catch(() => null),
         readOkbPurse(account).catch(() => null),
         bemPrice().catch(() => ""),
@@ -355,6 +357,7 @@ export function AccountCenter({ giftOpen = false }: { giftOpen?: boolean }) {
         readOpenBook().catch(() => null),
         readAsset(account, BSC.up).catch(() => 0n),
         readAsset(account, BSC.tai).catch(() => 0n),
+        readTaiRelease(account).catch(() => null),
         quoteUpUsdt("sell", 10n ** 18n).then((out) => Number(formatUnits(out, 18))).catch(() => 0),
         quoteTaiUsdt("sell", 10n ** 18n).then((out) => Number(formatUnits(out, 18))).catch(() => 0),
       ]);
@@ -426,6 +429,24 @@ export function AccountCenter({ giftOpen = false }: { giftOpen?: boolean }) {
           token: BSC.tai,
           decimals: 18,
           raw: taiRaw,
+        });
+      }
+      const poolTai = taiBook?.tai ?? 0n;
+      if (poolTai > 0n) {
+        add({
+          key: "tai-pool",
+          name: "TAI",
+          qty: qtyOf(poolTai, 18, 4),
+          px: taiPx > 0 ? `${taiPx.toFixed(6)} USDT` : "—",
+          usd: Number(formatUnits(poolTai, 18)) * taiPx,
+          chain: "bsc",
+          kind: "erc20",
+          token: TAI_POOL,
+          decimals: 18,
+          raw: poolTai,
+          note: zh
+            ? "这是官方池里的 TAI，和 tapeup 同一笔记账。转到对方池子里，毕业前不会进钱包。"
+            : "This is TAI inside the official pool, the same balance tapeup transfers. It moves to their pool credit and does not enter a wallet before graduation.",
         });
       }
       if (purse) {
@@ -1041,6 +1062,8 @@ export function AccountCenter({ giftOpen = false }: { giftOpen?: boolean }) {
             method: "eth_sendTransaction",
             params: [{ from: account, to: job.to, value: `0x${job.amount.toString(16)}`, chainId }],
           })) as string;
+        } else if (picked.key === "tai-pool") {
+          hash = await transferTaiAsset(account, job.to, job.amount);
         } else {
           hash = (await eth.request({
             method: "eth_sendTransaction",
@@ -1240,11 +1263,13 @@ export function AccountCenter({ giftOpen = false }: { giftOpen?: boolean }) {
                       {picked.token}
                     </p>
                   ) : null}
+                  {picked.note ? <p className="mt-2 text-xs text-ink/60">{picked.note}</p> : null}
                   {picked.kind === "locked" ? (
                     <p className="mt-2 text-xs text-ink/60">
-                      {zh
-                        ? "这项锁在合约里，不能在这里转出。"
-                        : "This is locked in a contract and cannot be sent from here."}
+                      {picked.note ??
+                        (zh
+                          ? "这项锁在合约里，不能在这里转出。"
+                          : "This is locked in a contract and cannot be sent from here.")}
                     </p>
                   ) : (
                     <div className="mt-3 grid gap-3">

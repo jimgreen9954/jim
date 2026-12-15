@@ -81,10 +81,10 @@ function sgWhen(unix: bigint): string {
 }
 
 function GasDesk({ account, zh }: { account: string | null; zh: boolean }) {
-  const [toBnb, setToBnb] = useState(true);
+  const [toBnb, setToBnb] = useState(false);
   const [amt, setAmt] = useState("");
   const [quote, setQuote] = useState<GasQuote | null>(null);
-  const [spendable, setSpendable] = useState(0n);
+  const [spendable, setSpendable] = useState<bigint | null>(null);
   const [note, setNote] = useState("");
   const [bad, setBad] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -111,7 +111,7 @@ function GasDesk({ account, zh }: { account: string | null; zh: boolean }) {
     return Number.isFinite(num) ? num.toLocaleString("en-US", { maximumFractionDigits: digits }) : "0";
   };
   const reserve = toBnb ? 2_000_000_000_000_000n : 3_000_000_000_000_000n;
-  const free = spendable > reserve ? spendable - reserve : 0n;
+  const free = spendable != null && spendable > reserve ? spendable - reserve : 0n;
 
   useEffect(() => {
     let dead = false;
@@ -120,7 +120,7 @@ function GasDesk({ account, zh }: { account: string | null; zh: boolean }) {
         if (!dead) setSpendable(value);
       })
       .catch(() => {
-        if (!dead) setSpendable(0n);
+        if (!dead) setSpendable(null);
       });
     return () => {
       dead = true;
@@ -146,11 +146,24 @@ function GasDesk({ account, zh }: { account: string | null; zh: boolean }) {
             }
           }
         })
-        .catch(() => {
+        .catch((err) => {
           if (!dead) {
             setQuote(null);
             setBad(true);
-            setNote(zh ? "这条报价不能用。" : "This quote cannot be used.");
+            const code = err instanceof Error ? err.message : "";
+            setNote(
+              code === "small"
+                ? zh
+                  ? "金额太小，桥的手续费盖不住。再加一点。"
+                  : "The amount is too small to cover the bridge fee. Add more."
+                : code === "busy"
+                  ? zh
+                    ? "报价接口忙。等几秒再输入一次。"
+                    : "The quote service is busy. Wait a few seconds and type again."
+                  : zh
+                    ? "这条报价不能用。"
+                    : "This quote cannot be used.",
+            );
           }
         });
     }, 350);
@@ -191,6 +204,7 @@ function GasDesk({ account, zh }: { account: string | null; zh: boolean }) {
           />
           <span className="font-display text-2xl italic">{pay}</span>
         </div>
+        <p className="mt-1 text-[10px] tracking-[0.16em] text-ink/45">{toBnb ? "X Layer" : "BSC"}</p>
       </div>
       <div className="relative z-10 -my-3 flex justify-center">
         <button
@@ -212,6 +226,7 @@ function GasDesk({ account, zh }: { account: string | null; zh: boolean }) {
           <p className="font-display text-4xl italic leading-none">{quote ? show(quote.amountOut) : "0"}</p>
           <span className="font-display text-2xl italic">{get}</span>
         </div>
+        <p className="mt-1 text-[10px] tracking-[0.16em] text-ink/45">{toBnb ? "BSC" : "X Layer"}</p>
         <p className="mt-2 font-mono text-[11px] text-ink/45">
           {zh ? "最少" : "Min"} {quote ? show(quote.amountOutMin) : "0"} {get}
           <span className="mx-2">·</span>
@@ -227,7 +242,7 @@ function GasDesk({ account, zh }: { account: string | null; zh: boolean }) {
           setBusy(true);
           setBad(false);
           setNote(tradeStepText("fill", zh));
-          sendGasRoute(toBnb, account, gross)
+          sendGasRoute(toBnb, account, gross, quote)
             .then(() => {
               setBad(false);
               setNote(zh ? "已提交。到账要等桥的消息。" : "Submitted. It arrives with the bridge.");
@@ -238,8 +253,8 @@ function GasDesk({ account, zh }: { account: string | null; zh: boolean }) {
               setNote(
                 code === "balance"
                   ? zh
-                    ? "余额不够。"
-                    : "Balance is not enough."
+                    ? `余额要盖住兑换金额，再留 ${toBnb ? "0.002 OKB" : "0.003 BNB"} 做矿工费。点上面的余额，用可换的数量。`
+                    : `The balance must cover the swap and leave ${toBnb ? "0.002 OKB" : "0.003 BNB"} for gas. Tap the balance and use that amount.`
                   : code === "fee-open"
                     ? zh
                       ? "兑换已经上链，手续费没扣上。不要再点成交。用「只补手续费」，这一笔不会自动再兑换。"
@@ -256,7 +271,19 @@ function GasDesk({ account, zh }: { account: string | null; zh: boolean }) {
                     ? zh
                       ? "台费已经转出，不退。兑换没有提交。"
                       : "The fee was sent and is not returned. The swap was not submitted."
-                    : /rejected|denied|cancel/i.test(code)
+                    : code === "revert"
+                      ? zh
+                        ? "桥拒绝了这笔。换个数量再试。"
+                        : "The bridge rejected this amount. Try another."
+                      : code === "bsc"
+                        ? zh
+                          ? "钱包没有切到 BSC。"
+                          : "The wallet did not switch to BSC."
+                        : code === "busy"
+                          ? zh
+                            ? "报价接口忙。等几秒再点一次。"
+                            : "The quote service is busy. Wait a few seconds and tap again."
+                          : /rejected|denied|cancel/i.test(code)
                       ? zh
                         ? "已取消。"
                         : "Cancelled."
@@ -268,7 +295,7 @@ function GasDesk({ account, zh }: { account: string | null; zh: boolean }) {
             .finally(() => setBusy(false));
         }}
       >
-        {zh ? "签名兑换" : "Sign swap"}
+        {zh ? `用 ${pay} 换 ${get}` : `Swap ${pay} for ${get}`}
       </button>
       {note ? <p className={`px-4 pb-4 text-sm ${bad ? "text-sell" : ""}`}>{note}</p> : null}
     </div>

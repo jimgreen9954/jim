@@ -1,16 +1,15 @@
 import type { Hex } from "viem";
-import { assertGasQuote } from "@/lib/gas-quote-check";
 import { BSC, BSC_SAFE, XLAYER_SAFE } from "@/lib/bsc";
 import { sendFeeAndSwap } from "@/lib/fee-pack";
+import { fetchGasQuote } from "@/lib/gas-quote-fn";
 import { deskParts } from "@/lib/invite-cut";
 import { TxPending } from "@/lib/chain-marks";
 import { switchDeskChain } from "@/lib/wallet";
 import { XLAYER } from "@/lib/xlayer";
 
-const SWAP = "https://api.symbiosis.finance/crosschain/v1/swap";
 const RPC = {
-  xlayer: ["https://xlayerrpc.okx.com", XLAYER.rpc],
-  bsc: ["https://bsc.publicnode.com", BSC.rpc],
+  xlayer: ["https://rpc.xlayer.tech", "https://xlayerrpc.okx.com", XLAYER.rpc],
+  bsc: ["https://bsc.publicnode.com", "https://bsc-dataseed.bnbchain.org", BSC.rpc],
 } as const;
 
 export type GasQuote = {
@@ -24,7 +23,7 @@ export type GasQuote = {
   chainId: 56 | 196;
 };
 
-async function nativeBalance(chain: "xlayer" | "bsc", who: Hex): Promise<bigint> {
+async function nativeBalance(chain: "xlayer" | "bsc", who: Hex): Promise<bigint | null> {
   for (const url of RPC[chain]) {
     try {
       const res = await fetch(url, {
@@ -38,50 +37,57 @@ async function nativeBalance(chain: "xlayer" | "bsc", who: Hex): Promise<bigint>
       /* next */
     }
   }
-  return 0n;
+  return null;
 }
 
-export async function payBalance(toBnb: boolean, account: string | null): Promise<bigint> {
-  if (!account) return 0n;
+export async function payBalance(toBnb: boolean, account: string | null): Promise<bigint | null> {
+  if (!account) return null;
   return nativeBalance(toBnb ? "xlayer" : "bsc", account as Hex);
 }
 
 export async function quoteGasRoute(toBnb: boolean, from: string, amount: bigint): Promise<GasQuote> {
   if (amount <= 0n) throw new Error("amount");
-  const sourceChain = toBnb ? 196 : 56;
-  const targetChain = toBnb ? 56 : 196;
-  const res = await fetch(SWAP, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      tokenAmountIn: { chainId: sourceChain, address: "", amount: amount.toString(), decimals: 18 },
-      tokenOut: { chainId: targetChain, address: "", symbol: toBnb ? "BNB" : "OKB", decimals: 18 },
-      from,
-      to: from,
-      slippage: 100,
-    }),
-  });
-  if (!res.ok) throw new Error("quote");
-  const json = (await res.json()) as {
-    tokenAmountOut?: { amount?: string; chainId?: number | string; address?: string; symbol?: string };
-    tokenAmountOutMin?: { amount?: string; chainId?: number | string; address?: string; symbol?: string };
-    approveTo?: string;
-    tx?: { to?: Hex; data?: Hex; value?: string; chainId?: number | string };
-  };
-  const checked = await assertGasQuote(
-    { sourceChain, targetChain, user: from, amountIn: amount, symbolOut: toBnb ? "BNB" : "OKB" },
-    json,
-  );
-  return {
-    toBnb,
-    amountIn: amount,
-    amountOut: checked.amountOut,
-    amountOutMin: checked.amountOutMin,
-    to: checked.to,
-    data: checked.data,
-    value: checked.value,
-    chainId: checked.chainId,
-  };
+  try {
+    const row = await fetchGasQuote({ data: { toBnb, from, amount: amount.toString() } });
+    return {
+      toBnb: row.toBnb,
+      amountIn: BigInt(row.amountIn),
+      amountOut: BigInt(row.amountOut),
+      amountOutMin: BigInt(row.amountOutMin),
+      to: row.to,
+      data: row.data,
+      value: BigInt(row.value),
+      chainId: row.chainId,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err ?? "");
+    if (message.includes("small")) throw new Error("small");
+    if (message.includes("busy")) throw new Error("busy");
+    throw new Error("quote");
+  }
+}
+
+async function rehearsal(chain: 56 | 196, from: string, to: Hex, data: Hex, value: bigint): Promise<void> {
+  const urls = chain === 56 ? RPC.bsc : RPC.xlayer;
+  const tx = { from, to, data, value: `0x${value.toString(16)}` };
+  let sawRevert = false;
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_estimateGas", params: [tx, "latest"] }),
+      });
+      const json = (await res.json()) as { result?: string; error?: { message?: string } };
+      if (json.result) return;
+      const message = json.error?.message ?? "";
+      if (/insufficient funds/i.test(message)) throw new Error("balance");
+      if (/revert|execution/i.test(message)) sawRevert = true;
+    } catch (err) {
+      if (err instanceof Error && (err.message === "balance" || err.message === "revert")) throw err;
+    }
+  }
+  if (sawRevert) throw new Error("revert");
 }
 
 async function mined(chain: "xlayer" | "bsc", hash: Hex): Promise<"ok" | "bad" | "wait"> {
@@ -110,15 +116,22 @@ function gasKey(from: string, amount: bigint) {
   return `tl-gas:${from.toLowerCase()}:${amount}`;
 }
 
-export async function sendGasRoute(toBnb: boolean, from: string, amount: bigint): Promise<Hex> {
+export async function sendGasRoute(toBnb: boolean, from: string, amount: bigint, ready?: GasQuote | null): Promise<Hex> {
   const chain = toBnb ? "xlayer" : "bsc";
   const parts = await deskParts(chain, from, amount);
   if (parts.swapIn <= 0n) throw new Error("amount");
   const reserve = toBnb ? 2_000_000_000_000_000n : 3_000_000_000_000_000n;
   const bal = await nativeBalance(chain, from as Hex);
-  if (bal < amount + reserve) throw new Error("balance");
-  const quote = await quoteGasRoute(toBnb, from, parts.swapIn);
+  if (bal != null && bal < amount + reserve) throw new Error("balance");
+  const same =
+    ready &&
+    ready.toBnb === toBnb &&
+    ready.chainId === (toBnb ? 196 : 56) &&
+    ready.amountIn === parts.swapIn &&
+    ready.value === parts.swapIn;
+  const quote = same ? ready : await quoteGasRoute(toBnb, from, parts.swapIn);
   if (quote.value !== parts.swapIn) throw new Error("quote");
+  await rehearsal(quote.chainId, from, quote.to, quote.data, quote.value);
   await switchDeskChain(quote.chainId);
   const safe = (toBnb ? XLAYER_SAFE : BSC_SAFE) as Hex;
   const key = gasKey(from, amount);

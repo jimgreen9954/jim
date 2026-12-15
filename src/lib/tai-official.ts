@@ -21,6 +21,7 @@ const abi = parseAbi([
   "function buyWithUSDT(uint256 amountIn, uint256 minBem, uint256 minOut)",
   "function buyWithReleased(uint256 amount, uint256 minOut)",
   "function redeem(uint256 amount)",
+  "function transferAsset(address to, uint256 amount)",
   "function graduated() view returns (bool)",
 ]);
 
@@ -116,6 +117,14 @@ export function taiUsdtBuyData(amountIn: bigint, minOut: bigint, minBem: bigint)
 export async function redeemTai(from: string, amount: bigint): Promise<Hex> {
   if (amount <= 0n) throw new Error("empty");
   const data = encodeFunctionData({ abi, functionName: "redeem", args: [amount] });
+  return sendPool(from, data);
+}
+
+/** Moves TAI credited inside the official pool. This is the transfer tapeup.io uses before graduation. */
+export async function transferTaiAsset(from: string, to: string, amount: bigint): Promise<Hex> {
+  if (amount <= 0n) throw new Error("empty");
+  if (!/^0x[a-fA-F0-9]{40}$/.test(to)) throw new Error("address");
+  const data = encodeFunctionData({ abi, functionName: "transferAsset", args: [to as Hex, amount] });
   return sendPool(from, data);
 }
 

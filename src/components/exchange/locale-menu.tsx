@@ -36,6 +36,7 @@ export function LocaleMenu({ embedded = false, bar = false }: { embedded?: boole
   const setLocale = useExchange((s) => s.setLocale);
   const setNum = useExchange((s) => s.setNum);
   const [open, setOpen] = useState(false);
+  const [langs, setLangs] = useState(false);
   const [box, setBox] = useState<{ top?: number; bottom?: number; right: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -76,19 +77,33 @@ export function LocaleMenu({ embedded = false, bar = false }: { embedded?: boole
   }, [open]);
 
   if (embedded) {
+    const current = LANGS.find((row) => row.id === locale)?.label ?? "";
     return (
       <div className="py-1">
-        <p className="px-4 pt-2 text-xs text-ink/45">{WORD.lang[locale]}</p>
-        {LANGS.map((row) => (
-          <button
-            key={row.id}
-            type="button"
-            className={`flex h-12 w-full items-center px-4 text-left text-[15px] ${locale === row.id ? "text-ink" : "text-ink/80"}`}
-            onClick={() => setLocale(row.id)}
-          >
-            {row.label}
-          </button>
-        ))}
+        <button
+          type="button"
+          className="flex h-12 w-full items-center justify-between px-4 text-left text-[15px] text-ink/80"
+          aria-expanded={langs}
+          onClick={(event) => {
+            event.stopPropagation();
+            setLangs((on) => !on);
+          }}
+        >
+          <span>{WORD.lang[locale]}</span>
+          <span className="text-ink/45">{langs ? (locale === "zh" ? "收起" : "Hide") : current}</span>
+        </button>
+        {langs
+          ? LANGS.map((row) => (
+              <button
+                key={row.id}
+                type="button"
+                className={`flex h-12 w-full items-center px-4 text-left text-[15px] ${locale === row.id ? "text-ink" : "text-ink/80"}`}
+                onClick={() => setLocale(row.id)}
+              >
+                {row.label}
+              </button>
+            ))
+          : null}
       </div>
     );
   }

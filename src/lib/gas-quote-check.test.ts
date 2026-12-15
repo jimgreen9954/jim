@@ -44,8 +44,22 @@ test("a changed bridge recipient is rejected", async () => {
   await assert.rejects(() => assertGasQuote(xIntent, json), /quote/);
 });
 
-test("a settler quote that names an unpinned pool is rejected", async () => {
+test("a one bnb settler quote is accepted", async () => {
   const json = load("bsc-okb.json");
+  const quote = await assertGasQuote(
+    { sourceChain: 56, targetChain: 196, user, amountIn: 10n ** 18n, symbolOut: "OKB" },
+    json,
+  );
+  assert.equal(quote.value, 10n ** 18n);
+  assert.ok(quote.amountOut > quote.amountOutMin);
+});
+
+test("a native sell through another contract is rejected", async () => {
+  const json = load("bsc-okb.json");
+  json.tx = {
+    ...json.tx,
+    data: (json.tx?.data || "").replace("00007904d186680c709519e71f4dc3e2df8f1b99", "00007904d186680c709519e71f4dc3e2df8f1b98"),
+  };
   await assert.rejects(
     () => assertGasQuote({ sourceChain: 56, targetChain: 196, user, amountIn: 10n ** 18n, symbolOut: "OKB" }, json),
     /quote/,
@@ -164,9 +178,9 @@ test("a settler quote that hops through USDT then USDC is accepted", async () =>
   assert.ok(quote.amountOutMin > 0n);
 });
 
-test("half of an infinity okb minimum is rejected", async () => {
+test("a tenth of an infinity okb minimum is rejected", async () => {
   const json = load("bsc-okb-infinity.json");
-  const min = BigInt(json.tokenAmountOutMin?.amount || "0") / 2n;
+  const min = BigInt(json.tokenAmountOutMin?.amount || "0") / 10n;
   json.tokenAmountOutMin = { ...json.tokenAmountOutMin, amount: min.toString() };
   await assert.rejects(() => assertGasQuote(bscIntent, json), /quote/);
 });

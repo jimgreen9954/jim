@@ -16,14 +16,25 @@ import {
   DROP_ASSETS,
   approveData,
   claimData,
+  deployDropData,
+  deployScoreData,
+  deployedAddress,
   dropAddress,
   fundData,
+  noteDrop,
+  noteScore,
+  pointsToChain,
   readDrop,
+  readPoints,
+  scoreAddress,
+  sendDeploy,
   sendDrop,
+  touchData,
   waitDrop,
   type DropAsset,
   type DropView,
 } from "@/lib/alpha-drop-chain";
+import { readAlphaDrops, rememberAlphaDrop } from "@/lib/alpha-drop-book";
 import { units, BSC_SAFE, XLAYER_SAFE } from "@/lib/bsc";
 import { useExchange } from "@/lib/exchange-store";
 import { currentAccount, onAccount } from "@/lib/wallet";
@@ -80,6 +91,7 @@ export function AlphaDesk() {
   const [claiming, setClaiming] = useState(false);
   const [funding, setFunding] = useState(false);
   const [err, setErr] = useState("");
+  const [chainPts, setChainPts] = useState<number | null>(null);
   const [fold, setFold] = useState<"days" | "note" | null>(null);
   const [openRules, setOpenRules] = useState(false);
   const [assetId, setAssetId] = useState(0);
@@ -90,6 +102,16 @@ export function AlphaDesk() {
   const rowRef = useRef<AlphaRead | null>(null);
   const asset = DROP_ASSETS[assetId] ?? DROP_ASSETS[0];
   useEffect(() => onAccount(setAccount), []);
+  useEffect(() => {
+    void readAlphaDrops()
+      .then((book) => {
+        noteDrop(56, book["56"].drop);
+        noteDrop(196, book["196"].drop);
+        noteScore(56, book["56"].score);
+        noteScore(196, book["196"].score);
+      })
+      .catch(() => {});
+  }, []);
   useEffect(() => {
     setRow(null);
     rowRef.current = null;
@@ -126,11 +148,12 @@ export function AlphaDesk() {
   const total = netPoints(gross, spent);
   const holdSum = row ? row.days.reduce((sum, day) => sum + day.holdPts, 0) : 0;
   const buySum = row ? row.days.reduce((sum, day) => sum + day.volPts, 0) : 0;
+  const boughtUsd = row ? row.days.reduce((sum, day) => sum + day.tapeUsd + day.bemUsd + day.pairUsd, 0) : 0;
   const safe =
     !!account &&
     (account.toLowerCase() === BSC_SAFE.toLowerCase() || account.toLowerCase() === XLAYER_SAFE.toLowerCase());
   const gate = claimBlock({
-    points: total,
+    points: chainPts ?? 0,
     min: drop?.min ?? ALPHA_CLAIM_MIN,
     cost: drop?.cost ?? ALPHA_CLAIM_COST,
     taken: drop?.taken ?? false,
@@ -144,11 +167,20 @@ export function AlphaDesk() {
     if (!account || busy) return;
     setBusy(true);
     setErr("");
-    void readAlpha(account)
-      .then((next) => {
-        rowRef.current = next;
-        setRow(next);
-      })
+    const chain = asset?.chain ?? 196;
+    void (async () => {
+      const score = scoreAddress(chain);
+      if (score !== "0x0000000000000000000000000000000000000000") {
+        const hash = await sendDrop(account, chain, score, touchData());
+        await waitDrop(chain, hash);
+        setChainPts(await readPoints(chain, account));
+      } else {
+        setChainPts(null);
+      }
+      const next = await readAlpha(account);
+      rowRef.current = next;
+      setRow(next);
+    })()
       .catch(() => setErr(zh ? "链上没核对上。再点一次。" : "The chain did not answer. Tap again."))
       .finally(() => setBusy(false));
   };
@@ -161,7 +193,7 @@ export function AlphaDesk() {
     setClaiming(true);
     setErr("");
     const chain = drop.chain;
-    void sendDrop(account, chain, dropAddress(chain), claimData(total))
+    void sendDrop(account, chain, dropAddress(chain), claimData())
       .then((hash) => waitDrop(chain, hash))
       .then(async () => {
         setDrop((prev) =>
@@ -183,15 +215,10 @@ export function AlphaDesk() {
   };
   const fund = () => {
     if (!account || !asset || funding) return;
-    if (!drop?.live) {
-      setErr(zh ? "奖池合约还没放上。币还在这个钱包里。" : "The pool contract is not on chain. The coins stay in this wallet.");
-      return;
-    }
-    let amount = 0n;
     try {
       const seats = Number(slotsText);
       if (!Number.isInteger(seats) || seats <= 0) throw new Error("seats");
-      amount = units(eachText, asset.decimals) * BigInt(seats);
+      if (units(eachText, asset.decimals) * BigInt(seats) <= 0n) throw new Error("amount");
     } catch {
       setErr(zh ? "数量不对。" : "That amount is not valid.");
       return;
@@ -199,18 +226,40 @@ export function AlphaDesk() {
     setFunding(true);
     setErr("");
     const chain = asset.chain;
-    const pool = dropAddress(chain);
+    const seats = Number(slotsText);
+    const min = Number(minText);
+    const cost = Number(costText);
     void (async () => {
+      let pool = dropAddress(chain);
+      if (!drop?.live) {
+        if (!Number.isFinite(min) || !Number.isFinite(cost) || min < cost || cost <= 0) throw new Error("points");
+        let score = scoreAddress(chain);
+        if (score === "0x0000000000000000000000000000000000000000") {
+          const born = await sendDeploy(account, chain, deployScoreData(chain));
+          score = await deployedAddress(chain, born);
+          noteScore(chain, score);
+          await rememberAlphaDrop({ data: { chain, hash: born } });
+        }
+        const each = units(eachText, asset.decimals);
+        const hash = await sendDeploy(
+          account,
+          chain,
+          deployDropData(asset.token, each, seats, pointsToChain(min), pointsToChain(cost), score),
+        );
+        pool = await deployedAddress(chain, hash);
+        noteDrop(chain, pool);
+        await rememberAlphaDrop({ data: { chain, hash } });
+      }
+      const amount = units(eachText, asset.decimals) * BigInt(seats);
       const approve = await sendDrop(account, chain, asset.token, approveData(pool, amount));
       await waitDrop(chain, approve);
-      const hash = await sendDrop(account, chain, pool, fundData(amount));
-      await waitDrop(chain, hash);
+      const paid = await sendDrop(account, chain, pool, fundData(amount));
+      await waitDrop(chain, paid);
       setDrop(await readDrop(chain, account));
     })()
       .catch(() => setErr(zh ? "没充进去。" : "The deposit did not land."))
       .finally(() => setFunding(false));
   };
-  const clock = row ? new Date(row.checkedAt).toLocaleTimeString("en-GB", { hour12: false }) : "";
   const who = account ? `${account.slice(0, 6)}…${account.slice(-4)}` : "";
   const toggle = (key: "days" | "note") => setFold((cur) => (cur === key ? null : key));
   const prize = drop?.live ? formatUnits(drop.each, drop.decimals) : "—";
@@ -251,13 +300,19 @@ export function AlphaDesk() {
             {busy ? (zh ? "核对中" : "Checking") : zh ? "验证资产" : "Verify"}
           </button>
         </div>
-        <p className="mt-4 font-mono text-4xl leading-none tracking-tight sm:text-5xl">{row ? n(total) : "—"}</p>
+        <p className="mt-4 font-mono text-4xl leading-none tracking-tight sm:text-5xl">{chainPts != null ? n(chainPts) : "—"}</p>
         <p className="mt-2 text-xs text-ink/45">
-          {row ? `${who} · ${clock}` : account ? (zh ? "验证后显示这个钱包的积分" : "Verify to show this wallet") : (zh ? "登录后验证" : "Log in, then verify")}
+          {chainPts != null
+            ? zh
+              ? `${who} · 合约积分。页面估算 ${row ? n(total) : "—"}，领取只认合约。持仓要满 2 小时。`
+              : `${who} · Contract score. Page estimate ${row ? n(total) : "—"}. A claim uses the contract. Holdings wait 2 hours.`
+            : account
+              ? zh ? "验证后，合约自己算这个钱包的积分" : "Verify to let the contract score this wallet"
+              : zh ? "登录后验证" : "Log in, then verify"}
         </p>
         <div className="mt-4 grid grid-cols-3 gap-2">
           <Stat label={zh ? "持仓" : "Balance"} value={row ? n(holdSum) : "—"} />
-          <Stat label={zh ? "买入" : "Volume"} value={row ? n(buySum) : "—"} />
+          <Stat label={zh ? "买入" : "Volume"} value={row ? `${n(buySum)} · ${money(boughtUsd)}` : "—"} />
           <Stat label={zh ? "已消耗" : "Spent"} value={row ? n(spent) : "—"} />
         </div>
         {row ? (
@@ -327,7 +382,11 @@ export function AlphaDesk() {
                 : zh ? "填写每人数量和名额" : "Enter the amount and the seats"}
             </p>
             <button type="button" className="h-11 rounded-md bg-ink text-sm text-paper disabled:opacity-40" disabled={funding || !fundTotal} onClick={fund}>
-              {funding ? (zh ? "充值中" : "Depositing") : zh ? "充入奖池" : "Deposit"}
+              {funding
+                ? zh ? "充值中" : "Depositing"
+                : drop?.live
+                  ? zh ? "充入奖池" : "Deposit"
+                  : zh ? "部署并充入" : "Deploy and deposit"}
             </button>
           </div>
       </div>
@@ -352,7 +411,7 @@ export function AlphaDesk() {
                     <tr key={day.day} className="border-t border-gold/30">
                       <td className="py-1.5 pr-3 font-mono">{day.day.slice(5)}</td>
                       <td className="py-1.5 pr-3 font-mono">{n(day.holdPts)}</td>
-                      <td className="py-1.5 pr-3 font-mono">{n(day.volPts)}</td>
+                      <td className="py-1.5 pr-3 font-mono">{n(day.volPts)} · {money(day.tapeUsd + day.bemUsd + day.pairUsd)}</td>
                       <td className="py-1.5 pr-3 font-mono">{n(day.extra)}</td>
                       <td className="py-1.5 font-mono">{n(day.total)}</td>
                     </tr>

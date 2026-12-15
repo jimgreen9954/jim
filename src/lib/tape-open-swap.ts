@@ -4,6 +4,8 @@ import { deskParts } from "@/lib/invite-cut";
 import { ensureProvider } from "@/lib/wallet";
 import { grantCalls, sendUserBatch } from "@/lib/one-sign";
 import { rememberOpenPrint } from "@/lib/tape-open-candles";
+import { noteScore, scoreAddress, tradeData } from "@/lib/alpha-drop-chain";
+import { readAlphaDrops } from "@/lib/alpha-drop-book";
 
 export const OPEN_POOL = "0x58eaD5b41Cfd3627791D439402dd65571c286484" as const;
 const TAPE = "0x8f2d517D3d62019CD8D7F08ae178Be05BBb6EBE3" as const;
@@ -150,8 +152,33 @@ export async function swapPool(
     if (okb <= value) throw new Error("gas");
   }
   const data = encodeFunctionData({ abi: poolAbi, functionName: "swap", args: [quote, tapeIn, amountIn, minOut] });
+  let score = scoreAddress(196);
+  if (score === "0x0000000000000000000000000000000000000000") {
+    const book = await readAlphaDrops().catch(() => null);
+    if (book) {
+      noteScore(56, book["56"].score);
+      noteScore(196, book["196"].score);
+      score = scoreAddress(196);
+    }
+  }
   let hash: Hex;
-  if (token) {
+  if (score !== "0x0000000000000000000000000000000000000000") {
+    const gate = tradeData(quote, tapeIn, amountIn, minOut);
+    if (token) {
+      const have = await client.readContract({
+        address: token,
+        abi: erc20,
+        functionName: "allowance",
+        args: [from as Hex, score],
+      });
+      const grants = grantCalls(token, score, have, amountIn);
+      hash = grants.length
+        ? await sendUserBatch(from, 196, [...grants, { to: score, data: gate, value }])
+        : await send(from, score, gate, value);
+    } else {
+      hash = await send(from, score, gate, value);
+    }
+  } else if (token) {
     const have = await client.readContract({
       address: token,
       abi: erc20,

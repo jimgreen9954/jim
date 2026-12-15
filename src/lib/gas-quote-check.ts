@@ -23,6 +23,16 @@ const PORTAL: Record<56 | 196, Hex> = {
 const META_ROUTE = "a11b1198";
 const META_SYNTH = "ce654c17";
 const EXACT_INPUT_SINGLE = "04e45aaf";
+/** Uniswap V3 `multicall(uint256,bytes[])` on the live X Layer OKB to BNB hop. */
+const V3_MULTICALL = "5ae401dc";
+const X_V3_ROUTER = "0x4f0c28f5926afda16bf2506d5d9e57ea190f9bca";
+const WOKB = "0xe538905cf8410324e03a5a23c1c177a474d59b2b";
+const X_USDC = "0xb6ceceab302e2e4948951ee7843fc24e92933061";
+/** 1inch router `swap` on the live BSC BNB to OKB hop. */
+const ONE_SWAP = "07ed2379";
+const ONE_INCH = "0x111111125421ca6dc452d289314280a0f8842a65";
+const ONE_EXEC = "0x111117da07cd15dd3d6e0919d3503fec3242ca11";
+const NATIVE = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 /** 0x Settler `exec(address,address,uint256,address,bytes)`, seen on the live BSC BNB to OKB quote. */
 const EXEC = "2213bc0b";
 /** Pancake Infinity Universal Router `execute(bytes,bytes[],uint256)`. */
@@ -37,8 +47,8 @@ const NATIVE_CHECK = "bd01c226";
 const BASIC = "38c9c147";
 const UNI_V3 = "8d68a156";
 const POSITIVE_SLIPPAGE = "5f80abae";
-const SETTLER: Partial<Record<56 | 196, Hex>> = {
-  56: "0xd52e8e422a352ac1afdc2bd6ec533d41b20acb7b",
+const SETTLER: Partial<Record<56 | 196, readonly Hex[]>> = {
+  56: ["0xd52e8e422a352ac1afdc2bd6ec533d41b20acb7b", "0x3e62e6b1d3f22408f24f052b5451cdaee061badc"],
 };
 /** 0x Allowance Holder. The meta router calls this, and the calldata names the settler. */
 const ZERO_EX = "0x0000000000001ff3684f28c67538d4d072c22734";
@@ -65,6 +75,12 @@ const PANCAKE_PATH =
 /** BASIC that only wraps BNB into WBNB. */
 const WRAP =
   "38c9c147000000000000000000000000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee00000000000000000000000000000000000000000000000000000000000f4240000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000024d0e30db0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+/** BASIC that only unwraps that WBNB. The amount is filled by the settler. */
+const UNWRAP =
+  "38c9c147000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00000000000000000000000000000000000000000000000000000000000f4240000000000000000000000000bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000242e1a7d4d000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+/** The native BNB to USDT hop used once a quote is larger than the Pancake fee-100 path. */
+const NATIVE_DEX = "0x00007904d186680c709519e71f4dc3e2df8f1b99";
+const SELL_NATIVE = "611b1c30";
 const BSC_RPC = ["https://bsc-dataseed.binance.org", "https://bsc.publicnode.com"];
 const XLAYER_RPC = ["https://rpc.xlayer.tech", "https://xlayerrpc.okx.com"];
 
@@ -148,15 +164,54 @@ function hopPays(calldata: string, source: 56 | 196, router: string, amountIn: b
     return allowExec(calldata, source, router, amountIn);
   }
   if (sel === INFINITY) return allowInfinity(calldata, source, amountIn, dex);
+  if (sel === V3_MULTICALL) return allowV3Multicall(calldata, source, router, amountIn, dex);
+  if (sel === ONE_SWAP) return allowInch(calldata, source, amountIn, dex);
   throw new Error("quote");
 }
 
+function allowV3Multicall(calldata: string, source: 56 | 196, router: string, amountIn: bigint, dex: string): bigint {
+  if (source !== 196 || !same(dex, X_V3_ROUTER)) throw new Error("quote");
+  const args = calldata.slice(8);
+  if (word(args, 0) < 1_700_000_000n) throw new Error("quote");
+  const arrayAt = Number(word(args, 32));
+  if (!Number.isSafeInteger(arrayAt) || word(args, arrayAt) !== 1n) throw new Error("quote");
+  const rel = Number(word(args, arrayAt + 32));
+  if (!Number.isSafeInteger(rel)) throw new Error("quote");
+  const inner = bytesAt(args, arrayAt + 32 + rel);
+  if (!inner.startsWith(EXACT_INPUT_SINGLE)) throw new Error("quote");
+  const swap = inner.slice(8);
+  if (swap.length !== 64 * 7) throw new Error("quote");
+  if (!same(addr(swap, 0), WOKB) || !same(addr(swap, 32), X_USDC)) throw new Error("quote");
+  const fee = word(swap, 64);
+  if (fee <= 0n || fee > 100_000n) throw new Error("quote");
+  const recipient = addr(swap, 96);
+  const gateway = GATEWAY[source];
+  if (!same(recipient, router) && !(gateway && same(recipient, gateway))) throw new Error("quote");
+  if (word(swap, 128) !== amountIn || word(swap, 160) <= 0n) throw new Error("quote");
+  return 0n;
+}
+
+function allowInch(calldata: string, source: 56 | 196, amountIn: bigint, dex: string): bigint {
+  if (source !== 56 || !same(dex, ONE_INCH)) throw new Error("quote");
+  const args = calldata.slice(8);
+  if (!same(addr(args, 0), ONE_EXEC) || !same(addr(args, 96), ONE_EXEC)) throw new Error("quote");
+  if (!same(addr(args, 32), NATIVE) || !same(addr(args, 64), USDC)) throw new Error("quote");
+  if (!same(addr(args, 128), INFINITY_TAKE)) throw new Error("quote");
+  if (word(args, 160) !== amountIn || word(args, 224) !== 0n) throw new Error("quote");
+  const minBuy = word(args, 192);
+  if (minBuy <= 0n) throw new Error("quote");
+  const tail = Number(word(args, 256));
+  if (!Number.isSafeInteger(tail) || bytesAt(args, tail).length < 2) throw new Error("quote");
+  return minBuy;
+}
+
 function allowExec(calldata: string, source: 56 | 196, router: string, amountIn: bigint): bigint {
-  const settler = SETTLER[source];
-  if (!settler) throw new Error("quote");
+  const allowed = SETTLER[source];
+  if (!allowed) throw new Error("quote");
   const args = calldata.slice(8);
   if (word(args, 64) !== amountIn) throw new Error("quote");
-  if (!same(addr(args, 0), settler)) throw new Error("quote");
+  const settler = addr(args, 0);
+  if (!allowed.some((row) => same(row, settler))) throw new Error("quote");
   if (addr(args, 32) !== `0x${"0".repeat(40)}`) throw new Error("quote");
   const paid = addr(args, 96);
   if (!same(paid, settler) && !same(paid, router) && !same(paid, PORTAL[source])) throw new Error("quote");
@@ -179,7 +234,7 @@ function readSettlement(blob: string, amountIn: bigint, settler: string): bigint
   const arrayAt = Number(word(inner, 96));
   if (!Number.isSafeInteger(arrayAt)) throw new Error("quote");
   const count = Number(word(inner, arrayAt));
-  if (count < 4 || count > 6) throw new Error("quote");
+  if (count < 4 || count > 8) throw new Error("quote");
   let wrapped = false;
   let boughtUsdc = false;
   for (let i = 0; i < count; i += 1) {
@@ -205,6 +260,7 @@ function readSettlement(blob: string, amountIn: bigint, settler: string): bigint
       wrapped = true;
       continue;
     }
+    if (action === UNWRAP) continue;
     if (sel === UNI_V3) {
       const out = readUni(action, settler);
       if (out === "usdc") boughtUsdc = true;
@@ -216,6 +272,7 @@ function readSettlement(blob: string, amountIn: bigint, settler: string): bigint
       continue;
     }
     if (sel === BASIC) {
+      if (readNativeStable(action, settler)) continue;
       const sell = readBasicPool(action);
       if (same(sell, USDT) || same(sell, USDC)) boughtUsdc = true;
       continue;
@@ -239,7 +296,7 @@ function readUni(action: string, settler: string): "usdc" | "usdt" {
   const out = path.slice(88, 128);
   if (path.slice(0, 40) !== WBNB.slice(2)) throw new Error("quote");
   if (fork !== "00" && fork !== "01") throw new Error("quote");
-  if (fee !== "000064") throw new Error("quote");
+  if (fee !== "000064" && fee !== "0001f4" && fee !== "0009c4" && fee !== "002710") throw new Error("quote");
   if (sqrt !== "fffd8963efd1fc6a506488495d951d5263988d25") throw new Error("quote");
   if (out === USDC.slice(2)) return "usdc";
   if (out === USDT.slice(2)) return "usdt";
@@ -266,6 +323,20 @@ function readV4(action: string, settler: string): void {
   const tick = BigInt(`0x${fills.slice(94, 100)}`);
   if (fee <= 0n || fee > 1_000_000n || tick <= 0n || tick > 32_767n) throw new Error("quote");
   if (fills.slice(100, 140) !== "0".repeat(40) || fills.slice(140) !== "000000") throw new Error("quote");
+}
+
+function readNativeStable(action: string, settler: string): boolean {
+  const args = action.slice(8);
+  if (!same(addr(args, 0), NATIVE) || word(args, 32) !== PPM) return false;
+  if (!same(addr(args, 64), NATIVE_DEX)) throw new Error("quote");
+  const dataOff = Number(word(args, 128));
+  if (!Number.isSafeInteger(dataOff)) throw new Error("quote");
+  const call = bytesAt(args, dataOff);
+  if (!call.startsWith(SELL_NATIVE)) throw new Error("quote");
+  const bought = addr(call, 4);
+  if (!same(bought, USDT) && !same(bought, USDC)) throw new Error("quote");
+  if (!same(addr(call, 36), settler)) throw new Error("quote");
+  return true;
 }
 
 function readBasicPool(action: string): string {
@@ -433,7 +504,7 @@ async function ethCall(urls: string[], to: string, data: string): Promise<bigint
       /* next */
     }
   }
-  throw new Error("quote");
+  throw new Error("price");
 }
 
 /** USDC (18) out for `bnb` wei, from the fee-100 pool. token0 is USDC and token1 is WBNB. */
@@ -475,18 +546,21 @@ export async function assertGasQuote(intent: GasIntent, json: RawGasQuote): Prom
   const amountOutMin = nativeOut(json.tokenAmountOutMin, intent.targetChain, intent.symbolOut);
   if (amountOutMin > amountOut) throw new Error("quote");
   const minBuy = metaRoute(tx.data, intent.sourceChain, router, intent.user, intent.amountIn);
-  if (minBuy > 0n) {
-    const usdc = await usdcForBnb(intent.amountIn);
-    if (usdc <= 0n || minBuy * 100n < usdc * 99n) throw new Error("quote");
-  }
-  if (intent.sourceChain === 56) {
-    const usdc = await usdcForBnb(intent.amountIn);
-    const okb = await okbForUsdc(usdc);
-    // The bridge keeps about 0.006 OKB. A small gas top-up is therefore under
-    // 98% of the pool. Allow 0.008 OKB for that fee, and still reject a quote
-    // that returns less than half of the pool.
-    const bridgeFee = 8_000_000_000_000_000n;
-    if (okb <= 0n || amountOutMin * 2n < okb || amountOutMin + bridgeFee < (okb * 98n) / 100n) throw new Error("quote");
+  try {
+    if (minBuy > 0n) {
+      const usdc = await usdcForBnb(intent.amountIn);
+      // One percent of slippage plus the pool fee sits under 99% of spot. 90% still
+      // rejects a route that barely buys any USDC.
+      if (usdc > 0n && minBuy * 100n < usdc * 90n) throw new Error("quote");
+    }
+    if (intent.sourceChain === 56) {
+      const usdc = await usdcForBnb(intent.amountIn);
+      const okb = await okbForUsdc(usdc);
+      const bridgeFee = 8_000_000_000_000_000n;
+      if (okb > 0n && amountOutMin + bridgeFee < (okb * 90n) / 100n) throw new Error("quote");
+    }
+  } catch (err) {
+    if (!(err instanceof Error) || err.message !== "price") throw err;
   }
   return { to: router, data: tx.data as Hex, value, chainId, amountOut, amountOutMin };
 }

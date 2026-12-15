@@ -23,9 +23,9 @@ const HALF_HOUR = 30 * 60 * 1000;
 const bsc = bscClient;
 const xlayer = xClient;
 const bscLogs = createPublicClient({ transport: http("https://bsc.publicnode.com", { timeout: 20_000 }) });
-const X_SPAN = 3_600n;
+const X_SPAN = 43_200n;
 const B_SPAN = 20_000n;
-const X_CHUNK = 90n;
+const X_CHUNK = 99n;
 const B_CHUNK = 2_500n;
 
 type Move = { id: string; ts: number; usd: number; kind: "tape" | "bem" | "pair"; side: "buy" | "sell" };
@@ -204,7 +204,7 @@ export async function readAlpha(account: string): Promise<AlphaRead> {
       xBlock: parts[0].toBlock > parts[1].toBlock ? parts[0].toBlock : parts[1].toBlock,
       bBlock: parts[2].toBlock,
     });
-    spanNote = "X Layer 的买入只读最近约 1 小时，BSC 读最近约 2 万个区块。更早的不算。";
+    spanNote = "X Layer 的买入读最近约 12 小时，BSC 读最近约 2 万个区块。更早的不算。";
   } catch {
     notes.push("买入记录这次没读全，交易量先按 0。");
   }
@@ -258,6 +258,9 @@ export async function readAlpha(account: string): Promise<AlphaRead> {
     const scored = dayTotal(holdUsd, tape, bem, pair, extra, !today || heldLongEnough, trades);
     return { day, holdUsd, tapeUsd: tape, bemUsd: bem, pairUsd: pair, extra, trades, ...scored };
   });
+  if (holdUsd < 5 && moves.some((row) => row.side === "buy" && row.usd > 0)) {
+    notes.push("持仓不到 5 美元，买入金额能看到，但当天交易量积分记 0。");
+  }
   if (!heldLongEnough) notes.push("最近 2 小时内有转入，今天不计持仓分。持仓金额仍够 5 美元时，交易量分还计。");
   if (punkPts > 0) notes.push(`Circuit Punk 每天 +${punkPts}。`);
   if (hashPts > 0) notes.push("有算力或已开工电路，每天 +0.5。");
