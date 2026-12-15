@@ -70,11 +70,9 @@ const zhBody: Section[] = [
  {
  h: "ALPHA",
  ps: [
- "只算当前地址。每天是持仓、买入、生态相加。总分是最近 14 个 UTC 日，最早的一天在第 15 天掉出。没有每日快照，持仓用现在的余额。",
- "持仓是 X Layer 的 TAPE，加上 X Layer 和 BSC 的 BEM。不到 5 美元记 0，当天买入也记 0。5 美元 1 分，20 美元 2 分，100 美元 3 分，500 美元 4 分。读到的最近转入不满 2 小时，当天不计持仓。读不到时间，按现在的余额。",
- "买入只算 TAPE 和 BEM 的转入，卖出不加。满 0.5 美元起，基础分是 floor(log2(金额 / 0.5)) + 1。TAPE ×1.5，BEM ×1。官方池 0x58eaD5b41Cfd3627791D439402dd65571c286484 转出的 TAPE 再 ×1.2。一天最多 20。超过 80 笔打五折。30 分钟内，卖出超过该段买入一半的部分不计。X Layer 只读最近约 1 小时，BSC 约 2 万个区块，之外记 0。",
- "NAND、LATCH 或已开工电路每天 +0.5。Punk 只取最高一级：普通 +0.5，少见 +1，稀有及以上 +1.5。持仓为 0 也加。红包加分和关联钱包这页没有，记 0。",
- "领取门槛 100，每次扣 10，24 小时内确认。没成功不扣分。充值只给该链多签。奖池还没部署，这页不打币。",
+ "页面估算只看当前地址，最近 14 个 UTC 日。持仓用现在的余额：X Layer 的 TAPE，加上两边的 BEM。不到 5 美元，当天买入也是 0。5、20、100、500 美元为 1、2、3、4 分。",
+ "买入从 0.5 美元起，基础分是 floor(log2(金额 / 0.5)) + 1。TAPE ×1.5，BEM ×1，官方池再 ×1.2。一天最多 20，超过 80 笔打五折。X Layer 约 12 小时，BSC 约 2 万个区块，之外记 0。NAND、LATCH 或已开工电路每天 +0.5。Punk 只取最高一级：普通 +0.5，少见 +1，稀有及以上 +1.5。",
+ "领取不认调用者填的数字。记分合约自己算：先验证，满 2 小时且余额没少，持仓才计入。买入只算经过记分合约的成交。没有给任意地址加分的函数。门槛 100，每次扣 10，一个地址一次。充值和取回剩余只有该链多签。多签部署之后才打币。",
  ],
  },
  {
@@ -142,11 +140,9 @@ const en: Section[] = [
  {
  h: "ALPHA",
  ps: [
- "One address. A day is holdings, buys, and extras. The total is the last 14 UTC days. The oldest day drops on day 15. There is no daily snapshot. Holdings use the balance now.",
- "Holdings are TAPE on X Layer plus BEM on X Layer and BSC. Under 5 dollars is 0, and that day's buys are 0. 5 dollars is 1, 20 is 2, 100 is 3, 500 is 4. An inbound under 2 hours old does not count as a holding that day. If the time cannot be read, the balance now is used.",
- "Buys count TAPE and BEM received. A sale adds nothing. From 0.5 dollars, the base is floor(log2(amount / 0.5)) + 1. TAPE ×1.5. BEM ×1. TAPE from the official pool 0x58eaD5b41Cfd3627791D439402dd65571c286484 is ×1.2 more. The cap is 20 a day. More than 80 buys halves the score. Inside 30 minutes, a sale past half the buy is dropped. X Layer covers about the last hour. BSC covers about 20,000 blocks. The rest scores 0.",
- "NAND, LATCH, or a started circuit is +0.5 a day. A Punk uses only its highest tier: common +0.5, uncommon +1, rare and above +1.5. Extras count at zero holdings. Red-packet points and linked wallets are not on this page. They score 0.",
- "A claim needs 100 points and spends 10, confirmed within 24 hours. A failed claim spends nothing. Only that chain's multisig can deposit. No prize pool is deployed. This page sends no coins.",
+ "The page estimate is one address and the last 14 UTC days. Holdings use the balance now: TAPE on X Layer, plus BEM on both chains. Under 5 dollars, that day's buys are also 0. 5, 20, 100 and 500 dollars are 1, 2, 3 and 4.",
+ "Buys start at 0.5 dollars. The base is floor(log2(amount / 0.5)) + 1. TAPE ×1.5, BEM ×1, and the official pool ×1.2 more. The cap is 20 a day. More than 80 buys is halved. X Layer covers about 12 hours. BSC covers about 20,000 blocks. Older than that scores 0. NAND, LATCH, or a started circuit is +0.5 a day. A Punk uses only its highest tier: common +0.5, uncommon +1, rare and above +1.5.",
+ "A claim ignores the number the caller sends. The score contract computes it. Holdings count only after a verify, two hours old, with the balance still there. A buy counts only when that trade goes through the score contract. There is no function that grants points to an arbitrary address. The threshold is 100. A claim spends 10, once per address. Only that chain's multisig can deposit or take the remainder. Coins move only after that multisig deploys the pool.",
  ],
  },
  {
@@ -176,10 +172,10 @@ const specZh = [
  "Circuit Punk 合成卡",
  "先在 nft.tapeliquid.net 确定。再去 app.tapeliquid.net 交易。每月领一次，次月 7 天内，先到先得。铜片 0.16/0.14，银盖 0.12/0.10，金线 0.08/0.06，极紫外 0.06/0.04，仿极紫外 0.08",
  ],
- ["ALPHA 窗口", "14 个 UTC 日。无快照。X Layer 约 1 小时，BSC 约 2 万个区块"],
- ["ALPHA 持仓", "TAPE + BEM。不到 5 美元为 0，当天买入也是 0。5 / 20 / 100 / 500 为 1 / 2 / 3 / 4"],
- ["ALPHA 买入", "只计买入。TAPE ×1.5，BEM ×1，官方池再 ×1.2。一天最多 20"],
- ["ALPHA 兑换", "门槛 100，每次 10。只许多签充值。奖池未部署，不打币"],
+ ["ALPHA 窗口", "页面估算 14 个 UTC 日。X Layer 约 12 小时，BSC 约 2 万个区块"],
+ ["ALPHA 持仓", "TAPE + BEM。不到 5 美元为 0。5 / 20 / 100 / 500 为 1 / 2 / 3 / 4。合约要满 2 小时"],
+ ["ALPHA 买入", "TAPE ×1.5，BEM ×1，官方池再 ×1.2，一天最多 20。合约只计经过记分合约的成交"],
+ ["ALPHA 兑换", "门槛 100，每次 10。领取由合约核对。只许多签充值和取回"],
 ];
 
 const specEn = [
@@ -209,10 +205,10 @@ const specEn = [
  "Circuit Punk card",
  "Confirm at nft.tapeliquid.net first, then trade at app.tapeliquid.net. Claim once a month, within the first 7 days, first come first served. Copper 0.16/0.14, silver 0.12/0.10, gold 0.08/0.06, EUV 0.06/0.04, faux 0.08",
  ],
- ["ALPHA window", "14 UTC days. No snapshot. X Layer about 1 hour, BSC about 20,000 blocks"],
- ["ALPHA holdings", "TAPE + BEM. Under $5 is 0, and that day's buys are 0. $5 / $20 / $100 / $500 is 1 / 2 / 3 / 4"],
- ["ALPHA buys", "Buys only. TAPE ×1.5, BEM ×1, the official pool ×1.2 more. Cap 20 a day"],
- ["ALPHA claim", "Threshold 100, 10 a claim. Deposit is multisig only. No pool, so no coins are sent"],
+ ["ALPHA window", "Page estimate, 14 UTC days. X Layer about 12 hours, BSC about 20,000 blocks"],
+ ["ALPHA holdings", "TAPE + BEM. Under $5 is 0. $5 / $20 / $100 / $500 is 1 / 2 / 3 / 4. The contract waits 2 hours"],
+ ["ALPHA buys", "TAPE ×1.5, BEM ×1, the official pool ×1.2 more, cap 20 a day. The contract counts only a trade through the score contract"],
+ ["ALPHA claim", "Threshold 100, 10 a claim. The contract checks the score. Only the multisig can deposit or withdraw"],
 ];
 
 const nowZh = [
