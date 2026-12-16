@@ -29,6 +29,7 @@ import {
 import { previewFrame, readCandleBook, writeCandleBook } from "@/lib/bem-ohlcv";
 import { useExchange } from "@/lib/exchange-store";
 import { SignCard } from "@/components/exchange/sign-card";
+import { BemCoinDesk } from "@/components/exchange/bem-coin-desk";
 import { useFeeLock } from "@/lib/fee-lock";
 import { Kline } from "@/components/exchange/kline";
 import {
@@ -107,6 +108,10 @@ const zero = "0x0000000000000000000000000000000000000000";
 
 function syncCoin(coin: string) {
   return coin === "up" || coin === "tape" || coin === "fab" || coin === "tai";
+}
+
+function inverseCoin(coin: string) {
+  return coin === "bembsc" || coin === "bemx";
 }
 
 function coinBook(px: number): PerpView {
@@ -387,7 +392,7 @@ export function RealPerp({
   onMarkets,
   onJump,
 }: {
-  launch?: { chain: Desk; coin: "bem" | "btc" | "eth" | "zec" | "up" | "tape" | "fab" | "tai" };
+  launch?: { chain: Desk; coin: "bem" | "btc" | "eth" | "zec" | "up" | "tape" | "fab" | "tai" | "bembsc" | "bemx" };
   onMarkets?: () => void;
   onJump?: (view: { kind: "pancake"; pair: "fab" | "upbem" | "bembnb" | "bemokb" | "taiusdt" | "taibem" }) => void;
 } = {}) {
@@ -477,7 +482,7 @@ export function RealPerp({
   const redArm = useRef("");
   const candleCache = useRef(new Map());
   useEffect(() => {
-    if (coin === "tape" || coin === "fab") {
+    if (coin === "tape" || coin === "fab" || inverseCoin(coin)) {
       setSupply(null);
       return;
     }
@@ -719,7 +724,7 @@ export function RealPerp({
     };
   }, [chain, hash]);
   useEffect(() => {
-    if (!(chain === "bsc" && coin !== "bem" && coin !== "tai")) return;
+    if (inverseCoin(coin) || !(chain === "bsc" && coin !== "bem" && coin !== "tai")) return;
     let dead = false;
     setBoard([]);
     const load = () => {
@@ -777,7 +782,7 @@ export function RealPerp({
     };
   }, [coin]);
   useEffect(() => {
-    if (coin === "tape" || coin === "fab" || coin === "tai") return;
+    if (inverseCoin(coin) || coin === "tape" || coin === "fab" || coin === "tai") return;
     const pair =
       coin === "btc"
         ? "bsc/0x247f51881d1E3aE0f759afB801413a6C948Ef442"
@@ -855,6 +860,10 @@ export function RealPerp({
   }, []);
   const sawOrder = useRef(false);
   useEffect(() => {
+    if (inverseCoin(coin)) {
+      setView(null);
+      return;
+    }
     if (coin === "tai" && !/^0x[a-fA-F0-9]{40}$/.test(pickBook("bsc", "tai"))) {
       setView(null);
       return;
@@ -1469,6 +1478,16 @@ export function RealPerp({
   const pxTextN = (n) => (n >= 100 ? n.toFixed(2) : n.toFixed(4));
   const choose = (nextChain, nextCoin) => {
     setMarkets(false);
+    if (nextCoin === "bembsc" || nextCoin === "bemx") {
+      const desk = nextCoin === "bemx" ? "xlayer" : "bsc";
+      setCoin(nextCoin);
+      if (desk !== chain) {
+        selectDesk(desk);
+        setChain(desk);
+        (desk === "xlayer" ? connectXLayer() : connectBsc()).catch(() => void 0);
+      }
+      return;
+    }
     setCoin(nextCoin);
     const desk = nextCoin === "tape" || nextCoin === "fab" ? "xlayer" : nextCoin === "btc" || nextCoin === "eth" ? "bsc" : nextChain;
     if (desk !== chain) {
@@ -1580,6 +1599,15 @@ export function RealPerp({
     }
     go();
   };
+  if (coin === "bembsc" || coin === "bemx") {
+    return jsx(BemCoinDesk, {
+      zh: lang === "zh",
+      chain: coin === "bemx" ? "xlayer" : "bsc",
+      account,
+      onUsdt: () => choose(coin === "bemx" ? "xlayer" : "bsc", "bem"),
+      onChain: (next) => choose(next, next === "xlayer" ? "bemx" : "bembsc"),
+    });
+  }
   return /* @__PURE__ */ jsxs("div", {
     children: [
       /* @__PURE__ */ jsx("section", {
@@ -1686,6 +1714,34 @@ export function RealPerp({
                                 }),
                               ],
                             }),
+                            /* @__PURE__ */ jsx("p", {
+                              className: "px-2 pb-1 pt-2 text-[11px] tracking-wide",
+                              style: { color: "#c4a484" },
+                              children: lang === "zh" ? "币本位 · 保证金是 BEM" : "Coin margin · BEM",
+                            }),
+                            [
+                              ["bsc", "bembsc", "BEM-USD", "BSC"],
+                              ["xlayer", "bemx", "BEM-USD", "X Layer"],
+                            ].map(([nextChain, nextCoin, label, venue]) =>
+                              /* @__PURE__ */ jsxs(
+                                "button",
+                                {
+                                  type: "button",
+                                  onClick: () => choose(nextChain, nextCoin),
+                                  className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil",
+                                  children: [
+                                    /* @__PURE__ */ jsx(CoinMark, { id: "bem", className: "size-5" }),
+                                    /* @__PURE__ */ jsx("span", { className: "mr-auto", children: label }),
+                                    /* @__PURE__ */ jsxs("span", {
+                                      className: "text-[11px]",
+                                      style: { color: "#c4a484" },
+                                      children: [venue, " · ", lang === "zh" ? "币本位" : "Coin"],
+                                    }),
+                                  ],
+                                },
+                                `${nextChain}-${nextCoin}`,
+                              ),
+                            ),
                             /* @__PURE__ */ jsxs("button", {
                               type: "button",
                               onClick: () => {

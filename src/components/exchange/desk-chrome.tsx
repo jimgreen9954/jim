@@ -18,7 +18,7 @@ export { PairChevron };
 
 export type TapePair = "usdt" | "bem" | "okb";
 export type SpotId = 0 | 1 | 2;
-export type PerpCoin = "bem" | "btc" | "eth" | "zec" | "up" | "tape" | "fab" | "tai";
+export type PerpCoin = "bem" | "btc" | "eth" | "zec" | "up" | "tape" | "fab" | "tai" | "bembsc" | "bemx";
 
 export type DeskView =
   | { kind: "tape"; market: SpotId; pair?: TapePair }
@@ -192,6 +192,28 @@ const ROWS: Row[] = [
     where: "",
     pin: true,
     lev: marketLev("bem"),
+  },
+  {
+    id: "bemcoin",
+    view: { kind: "perp", chain: "bsc", coin: "bembsc" },
+    symbol: "BEM-USD",
+    kind: "perp",
+    tag: "币本位",
+    where: "BSC",
+    pin: true,
+    lev: "20×",
+    find: "币本位 coin margin BEM BSC",
+  },
+  {
+    id: "bemcoinx",
+    view: { kind: "perp", chain: "xlayer", coin: "bemx" },
+    symbol: "BEM-USD",
+    kind: "perp",
+    tag: "币本位",
+    where: "X Layer",
+    pin: true,
+    lev: "20×",
+    find: "币本位 coin margin BEM X Layer",
   },
   {
     id: "btcperp",
@@ -567,7 +589,7 @@ export function MarketSheet({
               {rows.map((row) => (
                 <tr
                   key={row.id}
-                  className="cursor-pointer border-t border-gold/15 hover:bg-foil"
+                  className={`cursor-pointer border-t border-gold/15 hover:bg-foil ${row.tag === "币本位" ? "bg-[color-mix(in_srgb,#c4a484_10%,transparent)]" : ""}`}
                   onClick={() => onPick(row.view)}
                 >
                   <td className="px-3 py-2">
@@ -583,7 +605,7 @@ export function MarketSheet({
                             {row.lev}
                           </span>
                         ) : null}
-                        <span className="ml-2 text-[10px] text-ink/40">
+                        <span className={`ml-2 text-[10px] ${row.tag === "币本位" ? "" : "text-ink/40"}`} style={row.tag === "币本位" ? { color: "#c4a484" } : undefined}>
                           {row.tag === "现货"
                             ? zh
                               ? "现货"

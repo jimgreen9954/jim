@@ -11,7 +11,8 @@ import {
   ltvBps,
   MIN_USD,
   owedAt,
-  pokeTerm,
+  postState,
+  pokeDueTerm,
   readTerm,
   repayTerm,
   termAsset,
@@ -39,8 +40,9 @@ function failText(err: unknown, zh: boolean): string {
   if (code === "gas") return zh ? "要留下一点当网络费，不能全部转进去。" : "Leave a little for the network fee.";
   if (code === "live") return zh ? "这一本还没部署。" : "This book is not deployed.";
   if (code === "dry") return zh ? "池子里现在没有这么多可借的。" : "The pool does not have that much to lend.";
-  if (code === "price") return zh ? "价格还没记稳。先记账，连续三次贴近现货后才能开。" : "The price has not settled. Post it until three marks sit near the spot.";
-  if (code === "stale") return zh ? "价格已超过 30 分钟。再记一次就能用。" : "The price is older than 30 minutes. Post it once more.";
+  if (code === "price") return zh ? "先记账。钱包会按顺序弹出。" : "Tap Post. The wallet opens once for each price.";
+  if (code === "stale") return zh ? "价格已超过 30 分钟。再点一次记账。" : "The price is older than 30 minutes. Tap Post once more.";
+  if (code === "wait") return zh ? "现在没有可以记的。大约 10 分钟后再点一次。" : "Nothing can be posted. Try again in about 10 minutes.";
   if (code === "ltv") return zh ? "超过抵押品价值的 50%。" : "That is over 50% of the collateral.";
   if (code === "min") return zh ? "单笔至少借 10 美元。" : "A loan has to be at least $10.";
   if (code === "same") return zh ? "抵押和借出不能是同一枚。" : "Collateral and debt cannot be the same asset.";
@@ -195,7 +197,7 @@ export function TermDesk({ zh, account }: { zh: boolean; account: string | null 
             <li>{zh ? "基础年化：USDT、USDT0 是 8%，BNB、OKB 是 12%，BEM、UP、TAPE、FAB 是 18%。期限越长乘 1、1.05、1.10、1.20、1.35、1.50、1.65、1.80。逾期再乘 2。" : "Base APR: USDT and USDT0 8%, BNB and OKB 12%, BEM, UP, TAPE and FAB 18%. Longer terms multiply by 1, 1.05, 1.10, 1.20, 1.35, 1.50, 1.65, 1.80. Overdue doubles that."}</li>
             <li>{zh ? "新开最多借到抵押品的 50%，单笔至少 10 美元。负债率过 75%，别人可以代还，并多拿走大约 5% 的抵押。同一枚不能既抵押又借出。一个人最多 16 笔。" : "New loans stop at 50% of collateral, and at least $10. Above 75%, someone may repay and take about 5% extra collateral. One asset cannot be both sides. Sixteen open loans at most."}</li>
             <li>{zh ? "利息的 10% 记成这条链多签的存款份额，90% 留给存款人。本金不另收费。别人还没还的利息还不在可取余额里。已经借出的本金，现金不够时取不出。" : "Ten percent of interest is credited to that chain's multisig. Lenders keep 90%. Principal is not charged. Unpaid interest is not withdrawable until a repayment or a liquidation. Borrowed principal cannot be withdrawn while cash is short."}</li>
-            <li>{zh ? "价格每 10 分钟最多动 0.5%。要连续记到现货价和记下的价相差不超过 2%，才能新借或平仓。超过 30 分钟没记，这两件事停下。还款和加抵押不受影响。稳定币记成 1 美元。直接转进合约的取不回。" : "A posted price moves at most 0.5% every 10 minutes. New loans and liquidations wait until the spot is within 2% of the posted price. After 30 minutes they pause. Repayment and added collateral do not. Stables post at $1. A raw transfer into the contract is lost."}</li>
+            <li>{zh ? "价格每 10 分钟最多动 0.5%。页面只有一个记账按钮，会把现在能动的价格按顺序发出。合约仍要连续三次贴近现货，才能新借或平仓。超过 30 分钟没记，这两件事停下。还款和加抵押不受影响。稳定币记成 1 美元。直接转进合约的取不回。" : "A posted price moves at most 0.5% every 10 minutes. One Post button sends every price that can move now. The contract still needs three posts near the spot before a new loan or a liquidation. After 30 minutes those two pause. Repayment and added collateral do not. Stables post at $1. A raw transfer into the contract is lost."}</li>
           </ul>
         </details>
         {snap?.address ? <p className="mt-2 break-all font-mono text-xs text-ink/80">{snap.address}</p> : null}
@@ -207,35 +209,27 @@ export function TermDesk({ zh, account }: { zh: boolean; account: string | null 
 
       <article className="border border-gold bg-card px-3 py-3">
         <p className="text-[11px] tracking-[0.14em] text-ink/45">{zh ? "记账" : "Post"}</p>
+        <p className="mt-2 text-xs leading-5 text-ink/70">{postLine(chain, snap?.pools ?? [], now, zh)}</p>
         <details className="mt-1 text-xs text-ink/55">
           <summary className="min-h-11 cursor-pointer">{zh ? "说明" : "Note"}</summary>
           <p className="mt-1 leading-5">
             {chain === "xlayer"
               ? zh
-                ? "先记 USDT0 和 OKB。BEM 要等 OKB 可用。FAB 要等 BEM 可用。TAPE 可以单独记。"
-                : "Post USDT0 and OKB first. BEM waits for a usable OKB price. FAB waits for BEM. TAPE can be posted on its own."
+                ? "先记 USDT0 和 OKB。BEM 要等 OKB 可用。TAPE 和 FAB 要等 BEM 可用。点一次，钱包按顺序确认现在能动的。"
+                : "Post USDT0 and OKB first. BEM waits for a usable OKB price. TAPE and FAB wait for BEM. One tap confirms each price that can move."
               : zh
-                ? "先记 USDT、BNB 和 BEM。UP 要等 BEM 可用。"
-                : "Post USDT, BNB and BEM first. UP waits for a usable BEM price."}
+                ? "先记 USDT、BNB 和 BEM。UP 要等 BEM 可用。点一次，钱包按顺序确认现在能动的。"
+                : "Post USDT, BNB and BEM first. UP waits for a usable BEM price. One tap confirms each price that can move."}
           </p>
         </details>
-        <div className="mt-2 flex flex-wrap gap-1">
-          {assets.map((row) => {
-            const book = snap?.pools.find((item) => item.id === row.id);
-            return (
-              <button
-                key={row.id}
-                type="button"
-                disabled={busy || !live}
-                className="min-h-9 border border-gold/40 px-2 text-xs disabled:opacity-40"
-                onClick={() => run(() => pokeTerm(chain, row.id), zh ? "已记账。" : "Posted.")}
-              >
-                {zh ? "记" : "Post"} {row.symbol}
-                {postMark(book, now, zh)}
-              </button>
-            );
-          })}
-        </div>
+        <button
+          type="button"
+          disabled={busy || !live || !snap || !termAssets(chain).some((row) => postState(chain, row.id, snap.pools, now) === "due")}
+          className="mt-2 min-h-11 w-full bg-ink text-paper disabled:opacity-40"
+          onClick={() => run(() => pokeDueTerm(chain, assets.map((row) => row.id)).then(() => undefined), zh ? "已记账。还没可用的，大约 10 分钟后再点一次。" : "Posted. If it is not usable yet, tap again in about 10 minutes.")}
+        >
+          {zh ? "记账" : "Post"}
+        </button>
       </article>
 
       <article className="border border-gold bg-card px-3 py-3">
@@ -431,15 +425,21 @@ export function TermDesk({ zh, account }: { zh: boolean; account: string | null 
   );
 }
 
-function postMark(book: TermPool | undefined, now: number, zh: boolean): string {
-  if (freshAt(book, now)) return zh ? " · 可用" : " · ready";
-  if (!book || book.price <= 0n) return zh ? " · 还需记价 3 次，约 20 分钟" : " · 3 posts left, about 20 min";
-  if (book.stamp >= 3) return zh ? " · 已过期，还需记价 1 次" : " · expired, 1 post left";
-  const need = Math.max(1, 3 - book.stamp);
-  const wait = Math.max(0, book.at + 10 * 60 - now);
-  const total = wait + (need - 1) * 10 * 60;
-  const mins = Math.max(1, Math.ceil(total / 60));
-  return zh ? ` · 还需记价 ${need} 次，约 ${mins} 分钟` : ` · ${need} posts left, about ${mins} min`;
+function postLine(chain: TermChain, pools: TermPool[], now: number, zh: boolean): string {
+  const rows = termAssets(chain);
+  const state = (id: number) => postState(chain, id, pools, now);
+  const due = rows.filter((row) => state(row.id) === "due");
+  if (due.length) {
+    const names = due.map((row) => row.symbol).join(zh ? "、" : ", ");
+    return zh ? `现在可以记：${names}。钱包会按顺序弹出。` : `Ready to post: ${names}. The wallet opens once for each.`;
+  }
+  const dep = rows.filter((row) => state(row.id) === "dep");
+  if (dep.length) {
+    const names = dep.map((row) => row.symbol).join(zh ? "、" : ", ");
+    return zh ? `${names} 还要等前面的价格可用。` : `${names} still waits on an earlier price.`;
+  }
+  if (rows.every((row) => state(row.id) === "ready")) return zh ? "价格都还可用。" : "Every price is still usable.";
+  return zh ? "这一轮还不能记。大约 10 分钟后再点一次。" : "Nothing can move yet. Try again in about 10 minutes.";
 }
 
 function poolBalance(pool: TermPool | undefined, decimals: number): string {

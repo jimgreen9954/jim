@@ -78,6 +78,9 @@ export function sisterView(view: DeskView, side: "spot" | "perp"): DeskView {
 export function viewOnChain(view: DeskView, chain: Desk): DeskView {
   if (deskChain(view) === chain) return view;
   if (view.kind === "perp") {
+    if (view.coin === "bembsc" || view.coin === "bemx") {
+      return { kind: "perp", chain, coin: chain === "xlayer" ? "bemx" : "bembsc" };
+    }
     return { kind: "perp", chain, coin: "bem" };
   }
   if (chain === "xlayer") {

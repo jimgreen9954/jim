@@ -792,6 +792,35 @@ export function freshAt(pool: TermPool | undefined, now: number): boolean {
   return now >= pool.at && now - pool.at <= 30 * 60;
 }
 
+const POST_GAP = 10 * 60;
+
+export function postNeed(chain: TermChain, id: number): number | null {
+  if (chain === "bsc" && id === 3) return 2;
+  if (chain === "xlayer" && (id === 2 || id === 3 || id === 4)) return id === 2 ? 1 : 2;
+  return null;
+}
+
+export function postState(chain: TermChain, id: number, pools: TermPool[], now: number): "ready" | "wait" | "dep" | "due" {
+  const pool = pools.find((row) => row.id === id);
+  if (freshAt(pool, now)) return "ready";
+  const need = postNeed(chain, id);
+  if (need != null && !freshAt(pools.find((row) => row.id === need), now)) return "dep";
+  if (pool && pool.at > 0 && now < pool.at + POST_GAP) return "wait";
+  return "due";
+}
+
+export async function pokeDueTerm(chain: TermChain, ids: number[]): Promise<string[]> {
+  const posted: string[] = [];
+  for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
+    const snap = await readTerm(chain, null);
+    if (postState(chain, id, snap.pools, Math.floor(Date.now() / 1000)) !== "due") continue;
+    await pokeTerm(chain, id);
+    posted.push(termAsset(chain, id).symbol);
+  }
+  if (!posted.length) throw new Error("wait");
+  return posted;
+}
+
 export function termText(amount: bigint, decimals: number, digits = 4): string {
   return pretty(amount, decimals, digits);
 }
