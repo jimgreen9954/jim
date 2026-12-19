@@ -28,8 +28,8 @@ import {
 } from "@/lib/candles";
 import { previewFrame, readCandleBook, writeCandleBook } from "@/lib/bem-ohlcv";
 import { useExchange } from "@/lib/exchange-store";
-import { SignCard } from "@/components/exchange/sign-card";
 import { BemCoinDesk } from "@/components/exchange/bem-coin-desk";
+import { SignCard } from "@/components/exchange/sign-card";
 import { useFeeLock } from "@/lib/fee-lock";
 import { Kline } from "@/components/exchange/kline";
 import {
@@ -41,6 +41,7 @@ import {
 } from "@/components/exchange/desk-chrome";
 import { PhoneChrome, wantedPane } from "@/components/exchange/phone-desk";
 import { CoinMark } from "@/components/exchange/coin-mark";
+import { SpotStats } from "@/components/exchange/spot-stats";
 import { TaiPerpGate } from "@/components/exchange/tai-perp";
 import { announceFill, readPrefs, useDeskPrefs } from "@/lib/desk-prefs";
 import { markDeskFill, perpRedState } from "@/lib/red-packet";
@@ -482,7 +483,7 @@ export function RealPerp({
   const redArm = useRef("");
   const candleCache = useRef(new Map());
   useEffect(() => {
-    if (coin === "tape" || coin === "fab" || inverseCoin(coin)) {
+    if (coin === "tape" || coin === "fab") {
       setSupply(null);
       return;
     }
@@ -860,10 +861,7 @@ export function RealPerp({
   }, []);
   const sawOrder = useRef(false);
   useEffect(() => {
-    if (inverseCoin(coin)) {
-      setView(null);
-      return;
-    }
+    if (inverseCoin(coin)) return;
     if (coin === "tai" && !/^0x[a-fA-F0-9]{40}$/.test(pickBook("bsc", "tai"))) {
       setView(null);
       return;
@@ -1478,9 +1476,9 @@ export function RealPerp({
   const pxTextN = (n) => (n >= 100 ? n.toFixed(2) : n.toFixed(4));
   const choose = (nextChain, nextCoin) => {
     setMarkets(false);
+    setCoin(nextCoin);
     if (nextCoin === "bembsc" || nextCoin === "bemx") {
       const desk = nextCoin === "bemx" ? "xlayer" : "bsc";
-      setCoin(nextCoin);
       if (desk !== chain) {
         selectDesk(desk);
         setChain(desk);
@@ -1488,7 +1486,6 @@ export function RealPerp({
       }
       return;
     }
-    setCoin(nextCoin);
     const desk = nextCoin === "tape" || nextCoin === "fab" ? "xlayer" : nextCoin === "btc" || nextCoin === "eth" ? "bsc" : nextChain;
     if (desk !== chain) {
       selectDesk(desk);
@@ -1599,13 +1596,14 @@ export function RealPerp({
     }
     go();
   };
-  if (coin === "bembsc" || coin === "bemx") {
+  if (inverseCoin(coin)) {
     return jsx(BemCoinDesk, {
       zh: lang === "zh",
       chain: coin === "bemx" ? "xlayer" : "bsc",
       account,
       onUsdt: () => choose(coin === "bemx" ? "xlayer" : "bsc", "bem"),
       onChain: (next) => choose(next, next === "xlayer" ? "bemx" : "bembsc"),
+      onMarkets,
     });
   }
   return /* @__PURE__ */ jsxs("div", {
@@ -1638,7 +1636,7 @@ export function RealPerp({
               : null,
             /* @__PURE__ */ jsxs("div", {
               className:
-                "flex flex-nowrap items-center gap-x-4 border-b border-gold px-3 py-2",
+                "desk-head flex flex-nowrap items-center gap-x-4 gap-y-1 border-b border-gold px-3 py-2",
               children: [
                 /* @__PURE__ */ jsxs("div", {
                   className: "relative shrink-0",
@@ -1715,31 +1713,29 @@ export function RealPerp({
                               ],
                             }),
                             /* @__PURE__ */ jsx("p", {
-                              className: "px-2 pb-1 pt-2 text-[11px] tracking-wide",
-                              style: { color: "#c4a484" },
-                              children: lang === "zh" ? "币本位 · 保证金是 BEM" : "Coin margin · BEM",
+                              className: "px-2 py-1 text-[11px] tracking-wide text-[#c4a484]",
+                              children: lang === "zh" ? "币本位 · 保证金是 BEM" : "Coin margin · margin is BEM",
                             }),
                             [
-                              ["bsc", "bembsc", "BEM-USD", "BSC"],
-                              ["xlayer", "bemx", "BEM-USD", "X Layer"],
+                              ["bsc", "bembsc", "BEM-USD · BSC", "BSC"],
+                              ["xlayer", "bemx", "BEM-USD · X Layer", "X Layer"],
                             ].map(([nextChain, nextCoin, label, venue]) =>
                               /* @__PURE__ */ jsxs(
                                 "button",
                                 {
                                   type: "button",
                                   onClick: () => choose(nextChain, nextCoin),
-                                  className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil",
+                                  className: `flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70 ${coin === nextCoin ? "bg-foil" : ""}`,
                                   children: [
                                     /* @__PURE__ */ jsx(CoinMark, { id: "bem", className: "size-5" }),
                                     /* @__PURE__ */ jsx("span", { className: "mr-auto", children: label }),
                                     /* @__PURE__ */ jsxs("span", {
-                                      className: "text-[11px]",
-                                      style: { color: "#c4a484" },
+                                      className: "text-[11px] text-[#c4a484]",
                                       children: [venue, " · ", lang === "zh" ? "币本位" : "Coin"],
                                     }),
                                   ],
                                 },
-                                `${nextChain}-${nextCoin}`,
+                                `coin-${nextChain}`,
                               ),
                             ),
                             /* @__PURE__ */ jsxs("button", {
@@ -1858,6 +1854,13 @@ export function RealPerp({
                       tone: !driftKnown ? "" : drift < 0 ? "text-sell" : "text-up",
                     },
                     {
+                      k: lang === "zh" ? "市值" : "Market cap",
+                      v:
+                        supply && (markN > 0 || (mkt?.px ?? 0) > 0)
+                          ? ((markN > 0 ? markN : mkt.px) * supply).toLocaleString("en-US", { maximumFractionDigits: 0 })
+                          : "—",
+                    },
+                    {
                       k: lang === "zh" ? "24小时成交量" : "24h volume",
                       v:
                         vol24 > 0
@@ -1907,6 +1910,19 @@ export function RealPerp({
                         : "—",
                     }),
                   ],
+                }),
+                /* @__PURE__ */ jsx("div", {
+                  className: "w-full xl:hidden",
+                  children: /* @__PURE__ */ jsx(SpotStats, {
+                    zh: lang === "zh",
+                    cap:
+                      supply && (markN > 0 || (mkt?.px ?? 0) > 0)
+                        ? supply * (markN > 0 ? markN : mkt.px)
+                        : null,
+                    vol: mkt ? vol24 : null,
+                    capUnit: "USDT",
+                    volUnit: "USDT",
+                  }),
                 }),
               ],
             }),

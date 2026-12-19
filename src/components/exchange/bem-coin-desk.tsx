@@ -1,44 +1,66 @@
-import { useEffect, useState } from "react";
-import { parseUnits } from "viem";
-import { connectBsc } from "@/lib/bsc";
-import { connectXLayer } from "@/lib/xlayer";
+import { useEffect, useRef, useState } from "react";
+import { formatUnits } from "viem";
+import { CoinMark } from "@/components/exchange/coin-mark";
+import { Kline, type Bar } from "@/components/exchange/kline";
+import { PairChevron, PairFlyout } from "@/components/exchange/pair-chevron";
+import { askTrade, wantedPane, type PhonePane } from "@/components/exchange/phone-desk";
+import { SpotStats } from "@/components/exchange/spot-stats";
+import { BSC, bemPrice, connectBsc, tokenCap } from "@/lib/bsc";
+import { pullBem, pullXBem, type CandleFrame } from "@/lib/bem-ohlcv";
 import {
   bemText,
   cancelInverse,
   closeInverse,
-  inverseAddress,
-  inverseSafe,
   liquidateInverse,
   openInverse,
   pushInverse,
   readInverse,
   takeInverse,
   usdText,
+  inverseSafe,
   type CoinChain,
-  type InverseSnap,
+  type CoinQuote,
+  type CoinSnap,
 } from "@/lib/bem-inverse";
+import { connectXLayer } from "@/lib/xlayer";
+import { xCap } from "@/lib/okb";
+import { TAPE_BEM } from "@/lib/tape-pool";
 
 const LEVS = [1, 2, 5, 10, 20];
+const FRAMES = [
+  ["15s", "15秒", "15s"],
+  ["1m", "1分", "1m"],
+  ["5m", "5分", "5m"],
+  ["15m", "15分", "15m"],
+  ["1h", "1时", "1h"],
+  ["4h", "4时", "4h"],
+  ["1d", "1日", "1d"],
+  ["1w", "一周", "1w"],
+  ["1M", "一月", "1M"],
+  ["3M", "三月", "3M"],
+  ["1y", "一年", "1y"],
+] as const;
 
-function failText(err: unknown, zh: boolean): string {
-  const code = err instanceof Error ? err.message : "";
-  if (code === "amount") return zh ? "保证金要在 1 到 5000 BEM，杠杆 1 到 20。" : "Margin is 1 to 5000 BEM. Leverage is 1 to 20.";
-  if (code === "price") return zh ? "价格要大于 0，而且不能超过合约上限。" : "The price has to be above zero, and inside the contract cap.";
-  if (code === "nowallet") return zh ? "先连接钱包。" : "Connect a wallet first.";
-  if (code === "revert") return zh ? "链上没有成交。看标记是否超过 30 分钟，价格是否在 1% 以内，以及是不是自己的单。" : "The chain did not fill it. Check the 30-minute mark, the 1% band, and that it is not your own order.";
-  if (code === "pending") return zh ? "还在确认。不要重复提交。" : "Still confirming. Do not send it again.";
-  if (code === "book") return zh ? "链上这份不是币本位账本。" : "This contract is not the coin book.";
-  if (/rejected|denied|cancel/i.test(code)) return zh ? "已取消。" : "Cancelled.";
-  return zh ? "没有完成。请等待钱包弹出再确认。" : "It did not finish. Wait for the wallet, then confirm.";
+function pxText(n: number) {
+  if (!(n > 0) || !Number.isFinite(n)) return "—";
+  return n >= 100 ? n.toFixed(2) : n.toFixed(4);
 }
 
-function age(at: number, now: number, zh: boolean): string {
-  if (at <= 0) return zh ? "还没有标记" : "No mark yet";
-  const sec = Math.max(0, now - at);
-  if (sec < 60) return zh ? `${sec} 秒前` : `${sec}s ago`;
-  const min = Math.floor(sec / 60);
-  if (min < 60) return zh ? `${min} 分钟前` : `${min}m ago`;
-  return zh ? "已超过 30 分钟" : "Older than 30 minutes";
+function pxNum(price: bigint) {
+  const n = Number(formatUnits(price, 18));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function bemNum(amount: bigint) {
+  const n = Number(formatUnits(amount, 8));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function liqPx(entry: number, lev: number, long: boolean) {
+  if (!(entry > 0) || !(lev > 0)) return 0;
+  if (long) return entry / (1 + 0.5 / lev);
+  const den = 1 - 0.5 / lev;
+  return den > 0 ? entry / den : 0;
 }
 
 export function BemCoinDesk({
@@ -47,303 +69,815 @@ export function BemCoinDesk({
   account,
   onUsdt,
   onChain,
+  onMarkets,
 }: {
   zh: boolean;
   chain: CoinChain;
   account: string | null;
   onUsdt: () => void;
   onChain: (next: CoinChain) => void;
+  onMarkets?: () => void;
 }) {
-  const [snap, setSnap] = useState<InverseSnap | null>(null);
-  const [miss, setMiss] = useState(false);
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
-  const [bad, setBad] = useState(false);
-  const [side, setSide] = useState<"long" | "short">("long");
+  const [snap, setSnap] = useState<CoinSnap | null>(null);
   const [margin, setMargin] = useState("");
-  const [price, setPrice] = useState("");
   const [lev, setLev] = useState(5);
-  const [markText, setMarkText] = useState("");
-  const [takeMargin, setTakeMargin] = useState("");
-  const [takeLev, setTakeLev] = useState(5);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+  const [price, setPrice] = useState("");
+  const [intent, setIntent] = useState<"long" | "short">("long");
+  const [style, setStyle] = useState<"market" | "limit">("market");
+  const [levOpen, setLevOpen] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [sizePct, setSizePct] = useState(0);
+  const [reduceOnly, setReduceOnly] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [bad, setBad] = useState(false);
+  const [note, setNote] = useState("");
+  const [rev, setRev] = useState(0);
+  const [phone, setPhone] = useState<PhonePane>(wantedPane);
+  const [frame, setFrame] = useState<CandleFrame>("1h");
+  const [bars, setBars] = useState<Bar[]>([]);
+  const [dock, setDock] = useState<"bal" | "pos" | "ord">("pos");
+  const [armClose, setArmClose] = useState("");
+  const [spot, setSpot] = useState(0);
+  const [supply, setSupply] = useState<number | null>(null);
+  const pairBtn = useRef<HTMLButtonElement>(null);
+  const chainLabel = chain === "xlayer" ? "X Layer" : "BSC";
+  const safe = inverseSafe(chain).toLowerCase();
+  const isSafe = account?.toLowerCase() === safe;
+  const fresh = snap != null && snap.mark > 0n && Date.now() / 1000 - snap.markedAt <= 30 * 60;
+  const markN = snap ? pxNum(snap.mark) : 0;
+  const balN = snap ? bemNum(snap.balance) : 0;
+  const me = account?.toLowerCase() ?? "";
+  const deal = snap?.deal ?? null;
+  const mineLong = Boolean(deal && deal.long.toLowerCase() === me);
+  const sideMargin = deal ? (mineLong ? deal.marginL : deal.marginS) : 0n;
+  const sideOut = deal ? (mineLong ? deal.longOut : deal.shortOut) : 0n;
+  const sideLev = deal ? (mineLong ? deal.levL : deal.levS) : 0;
+  const pnl = deal ? sideOut - sideMargin : 0n;
+  const roe = sideMargin > 0n ? (Number(pnl) / Number(sideMargin)) * 100 : 0;
+  const entryN = deal ? pxNum(deal.entry) : 0;
+  const liqN = liqPx(entryN, sideLev, mineLong);
+  const day = bars.filter((bar) => {
+    const t = bar.t ?? 0;
+    const sec = t > 1e12 ? t / 1000 : t;
+    return sec >= Date.now() / 1000 - 86400;
+  });
+  const dayOpen = day[0]?.o ?? 0;
+  const dayLast = day.at(-1)?.c ?? bars.at(-1)?.c ?? 0;
+  const drift = dayOpen > 0 && dayLast > 0 ? (dayLast - dayOpen) / dayOpen : null;
+  const vol = day.reduce((sum, bar) => sum + (bar.v ?? 0), 0);
+  const high = day.length ? Math.max(...day.map((bar) => bar.h)) : 0;
+  const low = day.length ? Math.min(...day.map((bar) => bar.l)) : 0;
+  const typedMargin = Number(margin);
+  const usePx = style === "market" ? markN : Number(price) || markN;
+  const notional = typedMargin > 0 && lev > 0 ? typedMargin * lev : 0;
+  const spotN = dayLast > 0 ? dayLast : spot;
 
   useEffect(() => {
     let dead = false;
-    const pull = () => {
+    const pull = chain === "xlayer" ? xCap(TAPE_BEM) : tokenCap(BSC.bem);
+    pull
+      .then((n) => {
+        if (!dead) setSupply(n > 0 ? n : null);
+      })
+      .catch(() => {
+        if (!dead) setSupply(null);
+      });
+    return () => {
+      dead = true;
+    };
+  }, [chain]);
+
+  useEffect(() => {
+    let dead = false;
+    const load = () => {
       readInverse(chain, account)
         .then((row) => {
-          if (dead) return;
-          setSnap(row);
-          setMiss(false);
+          if (!dead) setSnap(row);
         })
-        .catch(() => {
-          if (!dead) setMiss(true);
-        });
+        .catch(() => undefined);
     };
-    pull();
-    const id = window.setInterval(pull, 12_000);
+    load();
+    const id = window.setInterval(load, 12_000);
     return () => {
       dead = true;
       window.clearInterval(id);
     };
-  }, [chain, account, busy]);
+  }, [chain, account, rev]);
 
-  const run = (work: () => Promise<void>, done: string) => {
-    if (busy) return;
+  useEffect(() => {
+    let dead = false;
+    const pull = chain === "xlayer" ? pullXBem : pullBem;
+    pull(frame)
+      .then((rows) => {
+        if (!dead) setBars(rows);
+      })
+      .catch(() => undefined);
+    return () => {
+      dead = true;
+    };
+  }, [chain, frame]);
+
+  useEffect(() => {
+    let dead = false;
+    bemPrice()
+      .then((text) => {
+        const n = Number(String(text).replace(/,/g, ""));
+        if (!dead && n > 0) setSpot(n);
+      })
+      .catch(() => undefined);
+    return () => {
+      dead = true;
+    };
+  }, [chain]);
+
+  useEffect(() => {
+    const chart = () => setPhone("chart");
+    const trade = () => setPhone("ticket");
+    window.addEventListener("tape-chart", chart);
+    window.addEventListener("tape-trade", trade);
+    return () => {
+      window.removeEventListener("tape-chart", chart);
+      window.removeEventListener("tape-trade", trade);
+    };
+  }, []);
+
+  const say = (text: string, failed = false) => {
+    setBad(failed);
+    setNote(text);
+  };
+  const fail = (error: unknown) => {
+    const code = error instanceof Error ? error.message : "";
+    if (code === "safe") say(zh ? "这一笔只有多签能记。" : "Only the multisig can post that.", true);
+    else if (code === "more") say(zh ? "之前的授权还在。先到授权页清掉，再来。" : "An older approval is still open. Clear it, then try again.", true);
+    else if (code === "amount") say(zh ? "保证金要在 1 到 5000 BEM。" : "Margin has to be from 1 to 5000 BEM.", true);
+    else if (code === "lev") say(zh ? "杠杆是 1 到 20。" : "Leverage is 1 to 20.", true);
+    else if (code === "price") say(zh ? "价格不对。" : "That price is not valid.", true);
+    else if (code === "live") say(zh ? "这本还没部署。" : "This book is not deployed.", true);
+    else if (/reject|denied|4001/i.test(code)) say(zh ? "你取消了。BEM 还在钱包。" : "You cancelled. The BEM stayed in the wallet.", true);
+    else say(zh ? "没有成交。看价格和保证金。" : "It did not fill. Check the price and the margin.", true);
+  };
+  const run = (job: () => Promise<unknown>, done: string) => {
+    if (!account) {
+      (chain === "xlayer" ? connectXLayer() : connectBsc()).catch(() => say(zh ? "先连接钱包。" : "Connect a wallet first.", true));
+      return;
+    }
     setBusy(true);
-    setBad(false);
-    setNote(zh ? "请等待钱包弹出再确认。" : "Wait for the wallet, then confirm.");
-    void (async () => {
-      try {
-        await work();
-        setNote(done);
-        setBad(false);
-      } catch (err) {
-        setNote(failText(err, zh));
-        setBad(true);
-      } finally {
-        setBusy(false);
+    job()
+      .then(() => {
+        setRev((n) => n + 1);
+        say(done);
+      })
+      .catch(fail)
+      .finally(() => setBusy(false));
+  };
+
+  const fillMargin = (pct: number) => {
+    setSizePct(pct);
+    if (!(balN > 0)) return;
+    const next = (balN * pct) / 100;
+    setMargin(next > 0 ? next.toFixed(4).replace(/0+$/, "").replace(/\.$/, "") : "");
+  };
+
+  const bestOpposite = () => {
+    const rows = (snap?.quotes ?? []).filter((row) => row.long !== (intent === "long") && row.user.toLowerCase() !== me);
+    if (!rows.length || !(usePx > 0)) return null;
+    const ranked = rows
+      .map((row) => ({ row, px: pxNum(row.price) }))
+      .filter((row) => row.px > 0)
+      .sort((a, b) => a.px - b.px);
+    if (intent === "long") {
+      const hit = ranked.find((row) => style === "market" || row.px <= usePx);
+      return hit?.row ?? null;
+    }
+    const shorts = [...ranked].reverse();
+    const hit = shorts.find((row) => style === "market" || row.px >= usePx);
+    return hit?.row ?? null;
+  };
+
+  const postText = () => {
+    const typed = Number(price);
+    const n = typed > 0 ? typed : spotN;
+    if (!(n > 0)) return "";
+    if (markN > 0) {
+      const cap = markN * 1.0049;
+      const floor = markN * 0.9951;
+      return pxText(Math.min(cap, Math.max(floor, n)));
+    }
+    return pxText(n);
+  };
+
+  const submit = () => {
+    if (!account) {
+      (chain === "xlayer" ? connectXLayer() : connectBsc()).catch(() => say(zh ? "先连接钱包。" : "Connect a wallet first.", true));
+      return;
+    }
+    if (!snap) {
+      say(zh ? `${chainLabel} 的账本还没读到。等一下再点，不要当成已经成交。` : `${chainLabel} book has not loaded. Wait and tap again. Nothing was sent.`, true);
+      return;
+    }
+    if (snap.mark === 0n) {
+      if (!isSafe) {
+        say(
+          zh
+            ? `${chainLabel} 还没有标记价，所以开不了仓。要这条链的多签地址自己记第一笔，个人钱包记不了。`
+            : `${chainLabel} has no mark yet, so a trade cannot open. Only that chain's multisig can post the first price.`,
+          true,
+        );
+        return;
       }
-    })();
-  };
-
-  const connect = () => {
-    const go = chain === "xlayer" ? connectXLayer() : connectBsc();
-    void go.catch(() => setNote(zh ? "没有连上钱包。" : "The wallet did not connect."));
-  };
-
-  const book = inverseAddress(chain);
-  const safe = inverseSafe(chain);
-  const isSafe = Boolean(account && account.toLowerCase() === safe.toLowerCase());
-  const fresh = Boolean(snap && snap.mark > 0n && now >= snap.markedAt && now - snap.markedAt <= 30 * 60);
-  const mine = account?.toLowerCase() ?? "";
-  const myQuote = snap?.quotes.find((row) => row.user.toLowerCase() === mine);
-
-  const qty = (text: string) => {
-    try {
-      return parseUnits(text.trim() || "0", 8);
-    } catch {
-      return 0n;
+      const posted = postText();
+      if (!posted || posted === "—") {
+        say(zh ? "还没有现价。切到限价，填 1 BEM 等于多少美元。" : "No spot price yet. Switch to limit and enter the dollar price of 1 BEM.", true);
+        return;
+      }
+      run(() => pushInverse(chain, account, posted), zh ? `${chainLabel} 的标记已记下。现在可以开仓。` : `${chainLabel} mark is posted. Opens can start.`);
+      return;
     }
-  };
-  const px = (text: string) => {
-    try {
-      return parseUnits(text.trim() || "0", 18);
-    } catch {
-      return 0n;
+    if (!fresh) {
+      const posted = postText();
+      if (!posted || posted === "—") {
+        say(zh ? "先填一个靠近标记的美元价，再更新。" : "Enter a dollar price near the mark, then update it.", true);
+        return;
+      }
+      run(() => pushInverse(chain, account, posted), zh ? `${chainLabel} 标记已更新。再点一次就能开仓。` : `${chainLabel} mark updated. Tap once more to open.`);
+      return;
     }
+    if (reduceOnly) {
+      if (!deal) {
+        say(zh ? "没有可平的仓。" : "There is no position to close.", true);
+        return;
+      }
+      run(() => closeInverse(chain, account, BigInt(deal.id)), zh ? "已按标记平仓。BEM 回到两边的钱包。" : "Closed at the mark. BEM went back to both wallets.");
+      return;
+    }
+    if (snap?.mine) {
+      say(zh ? "这本一次只能挂一张。先在委托里撤掉。" : "This book allows one resting order. Cancel it first.", true);
+      return;
+    }
+    if (deal) {
+      say(zh ? "这本一次只能有一个仓。先平掉再开。" : "This book allows one position. Close it before another open.", true);
+      return;
+    }
+    if (!(typedMargin >= 1)) {
+      say(zh ? "先填写保证金。开多少就是多少，不会默认做多 1 个币。" : "Enter the margin first. The order uses that amount. It does not default to 1 coin.", true);
+      return;
+    }
+    if (!(usePx > 0) || (markN > 0 && Math.abs(usePx - markN) / markN > 0.01)) {
+      say(
+        zh ? `价格要在标记 ${pxText(markN)} 的 1% 以内。` : `The price has to stay within 1% of the mark ${pxText(markN)}.`,
+        true,
+      );
+      return;
+    }
+    const hit = bestOpposite();
+    if (hit) {
+      run(
+        () => takeInverse(chain, account, BigInt(hit.id), margin, lev),
+        zh ? "已吃单。你的 BEM 锁在这本里。" : "Taken. Your BEM is locked in this book.",
+      );
+      return;
+    }
+    run(
+      () => openInverse(chain, account, intent === "long", margin, lev, pxText(usePx)),
+      zh ? "挂单已上。对手来了才成交。0.20% 已经扣给多签。" : "Quote is up. It fills when someone takes it. The 0.20% already went to the multisig.",
+    );
   };
+
+  const action =
+    !account
+      ? zh
+        ? "登录"
+        : "Connect"
+      : snap?.mark === 0n && isSafe
+        ? zh
+          ? "记第一笔标记"
+          : "Post the first mark"
+        : !fresh && (snap?.mark ?? 0n) > 0n
+          ? zh
+            ? "更新标记"
+            : "Update the mark"
+          : reduceOnly
+            ? zh
+              ? "平仓"
+              : "Close"
+            : intent === "long"
+              ? zh
+                ? "买入 / 做多"
+                : "Buy / Long"
+              : zh
+                ? "卖出 / 做空"
+                : "Sell / Short";
 
   return (
-    <section className="coin-book overflow-hidden border border-gold bg-card text-ink">
-      <div className="flex flex-wrap items-start justify-between gap-3 px-3 py-3 sm:px-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="coin-chip rounded px-1.5 py-0.5 text-[10px] tracking-[0.16em]">{zh ? "币本位" : "COIN"}</span>
-            <h2 className="font-display text-2xl italic tracking-tight sm:text-3xl">BEM-USD</h2>
-          </div>
-          <p className="mt-1 max-w-xl text-xs leading-5 text-ink/70">
-            {zh
-              ? "保证金和盈亏都是 BEM。手续费是保证金的 0.20%，进这条链的多签。杠杆最高 20。合约只从正在签名的钱包划走保证金，保险金没有提取入口。"
-              : "Margin and PnL are both BEM. The fee is 0.20% of margin and goes to this chain's multisig. Leverage stops at 20. The contract pulls only the signing wallet. Insurance cannot be withdrawn."}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-1">
-          {(["bsc", "xlayer"] as const).map((id) => (
-            <button key={id} type="button" className={`min-h-9 px-2 text-xs ${chain === id ? "coin-on" : "text-ink/70"}`} onClick={() => onChain(id)}>
-              {id === "xlayer" ? "X Layer" : "BSC"}
-            </button>
-          ))}
-          <button type="button" className="min-h-9 px-2 text-xs text-ink/70" onClick={onUsdt}>
-            {zh ? "回到 USDT 本位" : "Back to USDT margin"}
-          </button>
-        </div>
-      </div>
-
-      <div className="grid gap-3 px-3 pb-3 sm:px-4 sm:pb-4">
-        <div className="coin-line border-t pt-3">
-          <p className="font-mono text-2xl tracking-tight">{snap && snap.mark > 0n ? usdText(snap.mark) : "—"}</p>
-          <p className="mt-1 text-xs text-ink/60">
-            {age(snap?.markedAt ?? 0, now, zh)}
-            {fresh ? (zh ? " · 可开仓" : " · opens allowed") : snap && snap.mark > 0n ? (zh ? " · 先更新标记才能新开" : " · refresh the mark before a new open") : ""}
-            {snap ? ` · ${zh ? "保险" : "insurance"} ${bemText(snap.insurance)} BEM` : ""}
-          </p>
-          <p className="mt-1 break-all font-mono text-[11px] text-ink/55">{book}</p>
-          {miss && !snap ? <p className="mt-1 text-xs text-sell">{zh ? "链上没读到。不写成 0。" : "The chain did not answer. This is not shown as zero."}</p> : null}
-        </div>
-
-        {!account ? (
-          <button type="button" className="min-h-11 border border-gold/50 text-sm" onClick={connect}>
-            {zh ? "连接钱包" : "Connect"}
-          </button>
-        ) : (
-          <p className="text-xs text-ink/60">
-            {zh ? "可用" : "Available"} {snap ? bemText(snap.balance) : "—"} BEM
-          </p>
-        )}
-
-        {snap ? (
-          <div className="coin-line grid gap-2 border p-3">
-            <p className="text-[11px] tracking-[0.14em] text-ink/55">{zh ? "标记" : "Mark"}</p>
-            <p className="text-xs leading-5 text-ink/65">
-              {snap.mark === 0n
-                ? zh
-                  ? "第一次记价只有这条链的多签能写。"
-                  : "Only this chain's multisig can post the first mark."
-                : zh
-                  ? "之后任何人都能记。每次最多动 0.50%，并且至少隔 30 秒。"
-                  : "After that, anyone can post. Each move is at most 0.50%, and at least 30 seconds apart."}
-            </p>
-            <label className="text-xs text-ink/55">
-              {zh ? "价格，1 BEM 等于多少美元" : "Price, dollars for 1 BEM"}
-              <input value={markText} inputMode="decimal" className="coin-line mt-1 min-h-11 w-full border bg-transparent px-2 text-sm text-ink" onChange={(event) => setMarkText(event.target.value)} />
-            </label>
+    <section className="phone-desk overflow-hidden border border-gold bg-card" data-phone={phone}>
+      <div className="flex flex-col gap-3 p-0">
+        <div className="desk-head flex flex-nowrap items-center gap-x-4 border-b border-gold px-3 py-2">
+          <div className="relative shrink-0">
             <button
+              ref={pairBtn}
               type="button"
-              disabled={busy || (snap.mark === 0n && !isSafe)}
-              className="min-h-11 bg-ink text-sm text-paper disabled:opacity-40"
-              onClick={() => run(() => pushInverse(chain, px(markText)).then(() => setMarkText("")), zh ? "标记已记下。" : "Mark posted.")}
+              onClick={() => (onMarkets ? onMarkets() : setMenu((on) => !on))}
+              className="flex items-center gap-2"
             >
-              {zh ? "记标记" : "Post mark"}
+              <CoinMark id="bem" />
+              <span className="text-lg font-medium tracking-tight">BEM-USD</span>
+              <span className="rounded border border-gold bg-ink px-1.5 py-0.5 text-[11px] text-paper">{chainLabel}</span>
+              <span className="text-[11px] text-ink/55">{zh ? "币本位" : "Coin"}</span>
+              <PairChevron up={menu} />
+              <span className="lev-chip rounded px-1.5 py-0.5 font-mono text-[11px]">{lev}×</span>
+            </button>
+            <PairFlyout open={menu && !onMarkets} anchor={pairBtn}>
+              <button type="button" className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70" onClick={() => { setMenu(false); onChain("bsc"); }}>
+                BEM-USD · BSC
+              </button>
+              <button type="button" className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70" onClick={() => { setMenu(false); onChain("xlayer"); }}>
+                BEM-USD · X Layer
+              </button>
+              <button type="button" className="block h-10 w-full border-t border-gold/40 px-3 text-left text-sm text-ink/60" onClick={() => { setMenu(false); onUsdt(); }}>
+                {zh ? "回到 USDT 本位" : "Back to USDT margin"}
+              </button>
+            </PairFlyout>
+          </div>
+          <div className="flex shrink-0 border border-gold/50">
+            <button type="button" className={`min-h-8 px-2 text-xs ${chain === "bsc" ? "bg-ink text-paper" : "text-ink/60"}`} onClick={() => onChain("bsc")}>
+              BSC
+            </button>
+            <button type="button" className={`min-h-8 px-2 text-xs ${chain === "xlayer" ? "bg-ink text-paper" : "text-ink/60"}`} onClick={() => onChain("xlayer")}>
+              X Layer
             </button>
           </div>
-        ) : null}
+          <div className="hl-stats">
+            {(
+              [
+                { k: zh ? "标记" : "Mark", v: pxText(markN), tone: "text-up" },
+                { k: zh ? "最新" : "Last", v: pxText(dayLast), tone: "" },
+                {
+                  k: zh ? "24小时变化" : "24h change",
+                  v: drift != null ? `${drift >= 0 ? "+" : ""}${(drift * 100).toFixed(2)}%` : "—",
+                  tone: drift == null ? "" : drift < 0 ? "text-sell" : "text-up",
+                },
+                { k: zh ? "24小时最高" : "24h high", v: pxText(high), tone: "" },
+                { k: zh ? "24小时最低" : "24h low", v: pxText(low), tone: "" },
+                {
+                  k: zh ? "市值" : "Market cap",
+                  v: supply != null && (markN > 0 || dayLast > 0) ? ((markN > 0 ? markN : dayLast) * supply).toLocaleString("en-US", { maximumFractionDigits: 0 }) : "—",
+                  tone: "",
+                },
+                {
+                  k: zh ? "24小时成交量" : "24h volume",
+                  v: vol > 0 ? vol.toLocaleString("en-US", { maximumFractionDigits: 0 }) : "—",
+                  tone: "",
+                },
+                { k: zh ? "保险金" : "Insurance", v: snap ? `${bemText(snap.insurance)} BEM` : "—", tone: "" },
+                { k: zh ? "资金费" : "Funding", v: zh ? "不收" : "None", tone: "" },
+              ] as const
+            ).map((stat) => (
+              <p key={stat.k} className="hl-stat">
+                <span>{stat.k}</span>
+                <b className={stat.tone}>{stat.v}</b>
+              </p>
+            ))}
+          </div>
+          <div className="ml-auto text-right leading-tight xl:hidden">
+            <p className={`font-mono text-lg tabular-nums ${drift == null || drift >= 0 ? "text-up" : "text-sell"}`}>{pxText(markN > 0 ? markN : dayLast)}</p>
+            <p className={`font-mono text-[11px] tabular-nums ${drift == null ? "text-ink/45" : drift < 0 ? "text-sell" : "text-up"}`}>
+              {drift != null ? `${drift >= 0 ? "+" : ""}${(drift * 100).toFixed(2)}%` : "—"}
+            </p>
+          </div>
+          <div className="w-full xl:hidden">
+            <SpotStats
+              zh={zh}
+              cap={supply != null && (markN > 0 || dayLast > 0 || spot > 0) ? supply * (markN > 0 ? markN : dayLast > 0 ? dayLast : spot) : null}
+              vol={bars.length ? vol : null}
+              capUnit="USDT"
+              volUnit="USDT"
+            />
+          </div>
+        </div>
 
-        <div className="coin-line grid gap-2 border p-3">
-          <p className="text-[11px] tracking-[0.14em] text-ink/55">{zh ? "挂一张" : "Rest a quote"}</p>
-          <div className="flex gap-1">
-            <button type="button" className={`min-h-9 flex-1 text-sm ${side === "long" ? "coin-on" : "text-ink/70"}`} onClick={() => setSide("long")}>
-              {zh ? "多" : "Long"}
-            </button>
-            <button type="button" className={`min-h-9 flex-1 text-sm ${side === "short" ? "coin-on" : "text-ink/70"}`} onClick={() => setSide("short")}>
-              {zh ? "空" : "Short"}
-            </button>
+        <div className="desk-grid grid items-stretch xl:grid-cols-[minmax(0,1fr)_18rem_22rem]">
+          <div className="ph-chart order-1 min-w-0 xl:order-1">
+            <div className="flex gap-3 px-3 pt-2 text-sm">
+              <span className="tab-on">{zh ? "图表" : "Chart"}</span>
+            </div>
+            <Kline
+              bars={bars}
+              entry={entryN}
+              mark={markN}
+              liq={liqN}
+              lang={zh ? "zh" : "en"}
+              desk="perp"
+              frame={frame}
+              onFrame={(id) => setFrame(id as CandleFrame)}
+              frames={FRAMES.map(([id, zhLabel, enLabel]) => ({ id, label: zh ? zhLabel : enLabel }))}
+              onPrice={(px) => {
+                setStyle("limit");
+                setPrice(pxText(px));
+                setPhone("ticket");
+                askTrade();
+              }}
+            />
+            <div className="grid grid-cols-2 gap-2 px-3 pb-3 xl:hidden">
+              <button
+                type="button"
+                className="h-11 bg-[#1b6b45] text-sm text-white"
+                onClick={() => {
+                  setIntent("long");
+                  setPhone("ticket");
+                  askTrade();
+                }}
+              >
+                {zh ? "开多" : "Long"}
+              </button>
+              <button
+                type="button"
+                className="h-11 bg-sell text-sm text-white"
+                onClick={() => {
+                  setIntent("short");
+                  setPhone("ticket");
+                  askTrade();
+                }}
+              >
+                {zh ? "开空" : "Short"}
+              </button>
+            </div>
           </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className="text-xs text-ink/55">
-              {zh ? "保证金 BEM" : "Margin BEM"}
-              <input value={margin} inputMode="decimal" className="coin-line mt-1 min-h-11 w-full border bg-transparent px-2 text-sm text-ink" onChange={(event) => setMargin(event.target.value)} />
-            </label>
-            <label className="text-xs text-ink/55">
-              {zh ? "价格" : "Price"}
-              <input value={price} inputMode="decimal" className="coin-line mt-1 min-h-11 w-full border bg-transparent px-2 text-sm text-ink" onChange={(event) => setPrice(event.target.value)} />
-            </label>
+
+          <div className="ph-book order-3 flex h-full min-h-[28rem] min-w-0 flex-col self-stretch border-t border-gold xl:order-2 xl:border-t-0 xl:border-l">
+            <div className="flex h-9 items-center gap-3 border-b border-gold px-3 text-xs">
+              <span className="tab-on">{zh ? "订单簿" : "Book"}</span>
+            </div>
+            <CoinBook
+              zh={zh}
+              quotes={snap?.quotes ?? []}
+              mark={markN}
+              account={account}
+              onPrice={(px) => {
+                setStyle("limit");
+                setPrice(pxText(px));
+              }}
+            />
           </div>
-          <div className="flex flex-wrap gap-1">
-            {LEVS.map((item) => (
-              <button key={item} type="button" className={`min-h-9 px-2 text-xs ${lev === item ? "coin-on" : "text-ink/70"}`} onClick={() => setLev(item)}>
-                {item}×
+
+          <div className="ph-ticket perp-ticket order-2 flex min-w-0 flex-col gap-3 self-stretch border-t border-gold p-3 xl:sticky xl:top-14 xl:order-3 xl:max-h-[calc(100dvh-4.5rem)] xl:self-start xl:overflow-y-auto xl:overscroll-contain xl:border-t-0 xl:border-l">
+            <div className="hl-modes grid grid-cols-3 gap-1 text-xs">
+              <button type="button" className="h-8" onClick={() => setStyle((cur) => (cur === "market" ? "limit" : "market"))}>
+                {style === "market" ? (zh ? "市价" : "Market") : zh ? "限价" : "Limit"}
+              </button>
+              <button type="button" className="h-8 border border-gold/50">
+                {zh ? "逐仓" : "Isolated"}
+              </button>
+              <button type="button" className="lev-chip h-8 border border-up/40 font-mono" onClick={() => setLevOpen((on) => !on)}>
+                {lev}×
+              </button>
+            </div>
+            {levOpen ? (
+              <div className="grid grid-cols-5 gap-1">
+                {LEVS.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    className={`h-8 border font-mono text-xs ${lev === item ? "border-transparent bg-ink text-paper" : "border-gold/40"}`}
+                    onClick={() => {
+                      setLev(item);
+                      setLevOpen(false);
+                    }}
+                  >
+                    {item}×
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div className="relative hidden items-end gap-5 border-b border-gold/30 pb-2 text-sm xl:flex">
+              <button type="button" onClick={() => setStyle("market")} className={style === "market" ? "tab-on" : "text-ink/45"}>
+                {zh ? "市价" : "Market"}
+              </button>
+              <button type="button" onClick={() => setStyle("limit")} className={style === "limit" ? "tab-on" : "text-ink/45"}>
+                {zh ? "限价" : "Limit"}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setIntent("long")} className={`h-10 text-sm ${intent === "long" ? "hl-buy" : "hl-buy off"}`}>
+                {zh ? "买入 / 做多" : "Buy / Long"}
+              </button>
+              <button type="button" onClick={() => setIntent("short")} className={`h-10 text-sm ${intent === "short" ? "hl-sell" : "hl-sell off"}`}>
+                {zh ? "卖出 / 做空" : "Sell / Short"}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-y-0.5 font-mono text-[12px]">
+              <span className="text-ink/45">{zh ? "可用" : "Available"}</span>
+              <span className="text-right">{snap ? bemText(snap.balance) : "—"} BEM</span>
+              <span className="text-ink/45">{zh ? "当前仓位" : "Position"}</span>
+              <span className="text-right">{deal ? bemText(sideMargin) : "0.00"} BEM</span>
+            </div>
+            {style === "market" ? (
+              <p className="hl-field font-mono text-sm">
+                <span className="shrink-0 text-[11px] text-ink/45">{zh ? "价格" : "Price"}</span>
+                <span className="ml-auto">
+                  {pxText(markN)}
+                  <span className="ml-2 text-[11px] text-ink/40">Mid</span>
+                </span>
+              </p>
+            ) : (
+              <label className="relative flex items-center gap-2 border border-gold/40 px-3 py-2">
+                <span className="shrink-0 text-[11px] text-ink/45">{zh ? "价格" : "Price"}</span>
+                <input
+                  value={price}
+                  onChange={(event) => setPrice(event.target.value)}
+                  inputMode="decimal"
+                  className="w-full bg-transparent font-mono text-base outline-none"
+                />
+                {!price.trim() ? (
+                  <span className="pointer-events-none absolute inset-y-0 right-2 flex max-w-[70%] items-center truncate font-mono text-[11px] text-ink/40">
+                    {zh ? "输入限价" : "Limit"}
+                    {markN > 0 ? ` ${pxText(markN)}` : ""}
+                  </span>
+                ) : null}
+              </label>
+            )}
+            <label className="flex items-center gap-2 border border-gold/40 px-3 py-2">
+              <span className="shrink-0 text-[11px] text-ink/45">{zh ? "数量" : "Size"}</span>
+              <input
+                value={margin}
+                onChange={(event) => {
+                  setSizePct(0);
+                  setMargin(event.target.value);
+                }}
+                inputMode="decimal"
+                placeholder={zh ? "保证金" : "Margin"}
+                className="w-full bg-transparent font-mono text-base outline-none placeholder:text-ink/35"
+              />
+              <span className="shrink-0 font-mono text-xs text-ink/55">BEM</span>
+            </label>
+            <div className="flex items-center gap-2">
+              <input type="range" min={0} max={100} value={sizePct} onChange={(event) => fillMargin(Number(event.target.value))} className="touch-range w-full" />
+              <span className="w-10 shrink-0 text-right font-mono text-xs">{sizePct}%</span>
+            </div>
+            <div className="flex items-center gap-3 text-xs text-ink/70">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={reduceOnly} onChange={() => setReduceOnly((on) => !on)} />
+                {zh ? "只减仓" : "Reduce only"}
+              </label>
+              <span className="font-mono text-ink/45">GTC</span>
+            </div>
+            <div className="grid grid-cols-2 gap-y-1 font-mono text-[11px]">
+              <span className="text-ink/45">{zh ? "强平价格" : "Liq. price"}</span>
+              <span className="text-right">{liqN > 0 ? pxText(liqN) : "—"}</span>
+              <span className="text-ink/45">{zh ? "订单价值" : "Order value"}</span>
+              <span className="text-right">{notional > 0 ? notional.toFixed(2) : "—"}</span>
+              <span className="text-ink/45">{zh ? "所需保证金" : "Margin"}</span>
+              <span className="text-right">{typedMargin > 0 ? typedMargin.toFixed(2) : "—"}</span>
+              <span className="text-ink/45">{zh ? "费用" : "Fee"}</span>
+              <span className="text-right">0.20% / 0.20%</span>
+            </div>
+            {!fresh ? (
+              <p className="text-xs text-ink/55">
+                {snap?.mark === 0n
+                  ? zh
+                    ? `${chainLabel} 还没有标记价。多签地址先记一笔，大家才能在这条链开仓。`
+                    : `${chainLabel} has no mark yet. The multisig posts it once, then anyone can open on this chain.`
+                  : zh
+                    ? `${chainLabel} 的标记超过 30 分钟。先点更新标记，再点买入或卖出。`
+                    : `${chainLabel} mark is older than 30 minutes. Update it, then buy or sell.`}
+              </p>
+            ) : (
+              <p className="text-xs text-ink/45">{chainLabel} · {zh ? "币本位 · 保证金是 BEM" : "Coin margin · margin is BEM"}</p>
+            )}
+            <button type="button" className={`min-h-11 w-full text-sm ${intent === "short" && fresh && !reduceOnly ? "hl-sell" : "hl-buy"}`} disabled={busy} onClick={submit}>
+              {action}
+            </button>
+            {note ? <p className={`text-xs ${bad ? "text-sell" : "text-ink/70"}`}>{note}</p> : null}
+          </div>
+        </div>
+
+        <div className="ph-blotter border-t border-gold">
+          <div className="flex gap-1 overflow-x-auto px-2 pt-1">
+            {(
+              [
+                ["bal", zh ? "余额" : "Balances"],
+                ["pos", zh ? `仓位 (${deal ? 1 : 0})` : `Positions (${deal ? 1 : 0})`],
+                ["ord", zh ? `当前委托 (${snap?.mine ? 1 : 0})` : `Orders (${snap?.mine ? 1 : 0})`],
+              ] as const
+            ).map(([id, label]) => (
+              <button key={id} type="button" onClick={() => setDock(id)} className={`h-8 shrink-0 px-2 text-xs ${dock === id ? "tab-on" : "text-ink/45"}`}>
+                {label}
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            disabled={busy || !fresh}
-            className="min-h-11 bg-ink text-sm text-paper disabled:opacity-40"
-            onClick={() =>
-              run(
-                () => openInverse(chain, side === "long", qty(margin), lev, px(price)).then(() => {
-                  setMargin("");
-                  setPrice("");
-                }),
-                zh ? "已挂出。" : "Quoted.",
-              )
-            }
-          >
-            {fresh ? (zh ? "挂出" : "Quote") : zh ? "标记不可用" : "Mark is not fresh"}
-          </button>
-          {myQuote ? (
-            <button type="button" disabled={busy} className="min-h-11 border border-ink text-sm" onClick={() => run(() => cancelInverse(chain, myQuote.id), zh ? "已撤单。" : "Cancelled.")}>
-              {zh ? "撤我的挂单" : "Cancel my quote"} · {bemText(myQuote.margin)} BEM
-            </button>
-          ) : null}
-        </div>
-
-        <div className="coin-line border p-3">
-          <p className="text-[11px] tracking-[0.14em] text-ink/55">{zh ? "别人的挂单" : "Resting quotes"}</p>
-          {snap && snap.quotes.length === 0 ? <p className="mt-2 text-xs text-ink/55">{zh ? "现在没有挂单。" : "Nothing is resting."}</p> : null}
-          <ul className="mt-2">
-            {snap?.quotes.map((row) => {
-              const own = row.user.toLowerCase() === mine;
-              return (
-                <li key={String(row.id)} className="border-t border-gold/20 py-2 text-xs first:border-t-0">
-                  <p>
-                    #{row.id.toString()} · {row.long ? (zh ? "多" : "Long") : zh ? "空" : "Short"} · {row.lev}× · {bemText(row.margin)} BEM · {usdText(row.price)}
-                  </p>
-                  {own ? <p className="mt-1 text-ink/55">{zh ? "这是你的单。" : "This is yours."}</p> : null}
-                  {!own ? (
-                    <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto_auto]">
-                      <input value={takeMargin} inputMode="decimal" placeholder={zh ? "吃单保证金" : "Take margin"} className="coin-line min-h-11 border bg-transparent px-2 text-sm text-ink" onChange={(event) => setTakeMargin(event.target.value)} />
-                      <div className="flex gap-1">
-                        {LEVS.map((item) => (
-                          <button key={item} type="button" className={`min-h-11 px-2 text-xs ${takeLev === item ? "coin-on" : "text-ink/60"}`} onClick={() => setTakeLev(item)}>
-                            {item}×
-                          </button>
-                        ))}
-                      </div>
-                      <button type="button" disabled={busy || !fresh} className="min-h-11 bg-ink px-3 text-sm text-paper disabled:opacity-40" onClick={() => run(() => takeInverse(chain, row.id, qty(takeMargin), takeLev), zh ? "已成交。" : "Filled.")}>
-                        {zh ? "吃" : "Take"}
-                      </button>
+          <div className="min-h-14 px-2 py-2 text-xs">
+            {dock === "bal" ? (
+              <p className="font-mono text-ink/70">
+                BEM {snap ? bemText(snap.balance) : "—"}
+                {snap ? ` · ${zh ? "保险" : "insurance"} ${bemText(snap.insurance)}` : ""}
+              </p>
+            ) : null}
+            {dock === "pos" ? (
+              deal ? (
+                <div className="border border-gold/30 px-2 py-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm">
+                        BEM-USD · {chainLabel} <span className={mineLong ? "text-[#1b6b45]" : "text-sell"}>{mineLong ? (zh ? "多" : "Long") : zh ? "空" : "Short"}{sideLev ? ` ${sideLev}×` : ""}</span>
+                      </p>
+                      <p className="mt-1 font-mono text-[11px] text-ink/50">
+                        {bemText(sideMargin)} BEM · {pxText(entryN)} → {pxText(markN)}
+                        {liqN > 0 ? ` · ${zh ? "强平" : "Liq"} ${pxText(liqN)}` : ""}
+                      </p>
                     </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-
-        <div className="coin-line border p-3">
-          <p className="text-[11px] tracking-[0.14em] text-ink/55">{zh ? "持仓" : "Positions"}</p>
-          {snap && snap.deals.length === 0 ? <p className="mt-2 text-xs text-ink/55">{zh ? "没有未平的仓。" : "No open position."}</p> : null}
-          <ul className="mt-2">
-            {snap?.deals.map((row) => {
-              const own = row.long.toLowerCase() === mine || row.short.toLowerCase() === mine;
-              const hot = row.longBad || row.shortBad;
-              return (
-                <li key={String(row.id)} className="border-t border-gold/20 py-2 text-xs first:border-t-0">
-                  <p>
-                    #{row.id.toString()} · {zh ? "多" : "Long"} {bemText(row.marginL)} / {row.levL}× · {zh ? "空" : "Short"} {bemText(row.marginS)} / {row.levS}×
-                  </p>
-                  <p className="mt-1 text-ink/60">
-                    {zh ? "开仓价" : "Entry"} {usdText(row.entry)}
-                    {row.unit > 0n ? ` · ${zh ? "名义" : "unit"} ${bemText(row.unit)}` : ""}
-                  </p>
-                  <p className="mt-1 text-ink/60">
-                    {zh ? "多" : "Long"} {row.longScore < 0n ? "−" : row.longScore > 0n ? "+" : ""}
-                    {bemText(row.longScore < 0n ? -row.longScore : row.longScore)}
-                    {" · "}
-                    {zh ? "空" : "Short"} {row.shortScore < 0n ? "−" : row.shortScore > 0n ? "+" : ""}
-                    {bemText(row.shortScore < 0n ? -row.shortScore : row.shortScore)}
-                  </p>
-                  {own ? (
-                    <button type="button" disabled={busy} className="mt-2 min-h-9 border border-ink px-2" onClick={() => run(() => closeInverse(chain, row.id), zh ? "已平仓。" : "Closed.")}>
-                      {zh ? "平仓" : "Close"}
+                    <div className={`shrink-0 text-right font-mono ${pnl >= 0n ? "text-[#1b6b45]" : "text-sell"}`}>
+                      <p className="text-base leading-none">
+                        {roe >= 0 ? "+" : ""}
+                        {roe.toFixed(2)}%
+                      </p>
+                      <p className="mt-1 text-[11px]">
+                        {pnl >= 0n ? "+" : "-"}
+                        {bemText(pnl < 0n ? -pnl : pnl)}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="mt-2 h-8 border border-sell px-3 text-sell"
+                    disabled={busy}
+                    onClick={() => {
+                      if (armClose !== deal.id) {
+                        setArmClose(deal.id);
+                        window.setTimeout(() => setArmClose((cur) => (cur === deal.id ? "" : cur)), 5000);
+                        return;
+                      }
+                      setArmClose("");
+                      run(() => closeInverse(chain, account ?? "", BigInt(deal.id)), zh ? "已按标记平仓。BEM 回到两边的钱包。" : "Closed at the mark. BEM went back to both wallets.");
+                    }}
+                  >
+                    {armClose === deal.id ? (zh ? "再点一次" : "Tap again") : zh ? "平仓" : "Close"}
+                  </button>
+                </div>
+              ) : (
+                <p className="px-1 text-ink/45">{snap?.mine ? (zh ? "还没有成交。挂着的单在「当前委托」。" : "Nothing has filled. The resting order is under Orders.") : zh ? "尚无开放仓位" : "No open position"}</p>
+              )
+            ) : null}
+            {dock === "ord" ? (
+              snap?.mine ? (
+                <OrderRow zh={zh} chainLabel={chainLabel} quote={snap.mine} busy={busy} onCancel={() => run(() => cancelInverse(chain, account ?? "", BigInt(snap.mine?.id ?? "0")), zh ? "挂单已撤。扣过的 0.20% 不退。" : "Quote cancelled. The 0.20% stays taken.")} />
+              ) : (
+                <p className="px-1 text-ink/45">{zh ? "没有挂着的单。" : "No resting order."}</p>
+              )
+            ) : null}
+            {dock === "pos" && (snap?.risky.length ?? 0) > 0 ? (
+              <div className="mt-2 flex flex-col gap-1">
+                {snap?.risky
+                  .filter((row) => row.long.toLowerCase() !== me && row.short.toLowerCase() !== me)
+                  .map((row) => (
+                    <button
+                      key={row.id}
+                      type="button"
+                      disabled={busy || !fresh}
+                      className="h-8 border border-gold/40 px-2 text-left text-ink/70 disabled:opacity-40"
+                      onClick={() => run(() => liquidateInverse(chain, account ?? "", BigInt(row.id)), zh ? "已强平。" : "Liquidated.")}
+                    >
+                      {zh ? "强平" : "Liquidate"} #{row.id}
                     </button>
-                  ) : null}
-                  {!own && hot ? (
-                    <button type="button" disabled={busy || !fresh} className="mt-2 min-h-9 border border-sell px-2 text-sell disabled:opacity-40" onClick={() => run(() => liquidateInverse(chain, row.id), zh ? "已强平。" : "Liquidated.")}>
-                      {fresh ? (zh ? "强平" : "Liquidate") : zh ? "标记超过 30 分钟" : "Mark is older than 30 minutes"}
-                    </button>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
+                  ))}
+              </div>
+            ) : null}
+          </div>
         </div>
-
-        <p className="text-[11px] leading-5 text-ink/50">
-          {zh
-            ? "涨则多头赚 BEM，跌则空头赚。盈亏按两边名义的较小者结算，并且不会超过双方保证金。强平时亏损达到该侧保证金一半，剩余一半给调用的人，一半留在合约里。一个人同时只能有一张挂单和一笔仓。"
-            : "A long earns BEM when the mark rises. Settlement uses the smaller notional and cannot exceed either margin. Liquidation starts at half of that side's margin. Half of what is left goes to the caller. Half stays in the contract. One live quote and one live position per address."}
-        </p>
-        {note ? <p className={`text-xs ${bad ? "text-sell" : "text-ink/70"}`}>{note}</p> : null}
       </div>
     </section>
+  );
+}
+
+function OrderRow({
+  zh,
+  chainLabel,
+  quote,
+  busy,
+  onCancel,
+}: {
+  zh: boolean;
+  chainLabel: string;
+  quote: CoinQuote;
+  busy: boolean;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3 border border-gold/30 px-2 py-2">
+      <p className="font-mono text-[11px] text-ink/70">
+        BEM-USD · {chainLabel} {quote.long ? (zh ? "多" : "Long") : zh ? "空" : "Short"} {quote.lev}× · {bemText(quote.margin)} BEM · {usdText(quote.price)}
+      </p>
+      <button type="button" disabled={busy} className="h-8 shrink-0 border border-gold/50 px-2 disabled:opacity-40" onClick={onCancel}>
+        {zh ? "撤单" : "Cancel"}
+      </button>
+    </div>
+  );
+}
+
+function CoinBook({
+  zh,
+  quotes,
+  mark,
+  account,
+  onPrice,
+}: {
+  zh: boolean;
+  quotes: CoinQuote[];
+  mark: number;
+  account: string | null;
+  onPrice: (px: number) => void;
+}) {
+  const [tick, setTick] = useState(0);
+  const drawn = quotes.map((quote) => {
+    const px = pxNum(quote.price);
+    const margin = bemNum(quote.margin);
+    const size = px > 0 ? (margin * quote.lev) / px : 0;
+    return { quote, px, margin, size };
+  });
+  const asks = drawn.filter((row) => !row.quote.long).sort((a, b) => b.px - a.px);
+  const bids = drawn.filter((row) => row.quote.long).sort((a, b) => b.px - a.px);
+  const group = (list: typeof drawn) => {
+    if (!tick) return list;
+    const buckets = new Map<number, (typeof drawn)[number]>();
+    for (const row of list) {
+      const key = Math.round(row.px / tick) * tick;
+      const prev = buckets.get(key);
+      if (!prev) buckets.set(key, { ...row, px: key });
+      else {
+        prev.margin += row.margin;
+        prev.size += row.size;
+      }
+    }
+    return [...buckets.values()];
+  };
+  const askRows = group(asks);
+  const bidRows = group(bids);
+  const bestAsk = asks.at(-1)?.px ?? 0;
+  const bestBid = bids.at(0)?.px ?? 0;
+  const mid = bestBid > 0 && bestAsk > 0 ? (bestBid + bestAsk) / 2 : mark;
+  const step = mid >= 100 ? 0.1 : mid >= 1 ? 0.001 : 0.0001;
+  const fill = (rows: typeof askRows, side: "ask" | "bid") => {
+    const kept = side === "ask" ? rows.slice(-8) : rows.slice(0, 8);
+    const need = 8 - kept.length;
+    if (need <= 0 || !(mid > 0)) return kept;
+    const edge = side === "ask" ? (kept[0]?.px ?? mid) : (kept.at(-1)?.px ?? mid);
+    const extra = [];
+    for (let i = 1; extra.length < need; i += 1) {
+      const px = side === "ask" ? edge + step * i : edge - step * i;
+      if (!(px > 0)) break;
+      extra.push({ quote: null, px, margin: 0, size: 0, ghost: true as const });
+    }
+    return side === "ask" ? [...extra.sort((a, b) => b.px - a.px), ...kept].slice(-8) : [...kept, ...extra].slice(0, 8);
+  };
+  const showAsks = fill(askRows, "ask");
+  const showBids = fill(bidRows, "bid");
+  const depthOf = Math.max(...[...showAsks, ...showBids].map((row) => row.margin), 1);
+  const line = (row: (typeof showAsks)[number], ask: boolean) => {
+    const mine = Boolean(row.quote && account && row.quote.user.toLowerCase() === account.toLowerCase());
+    return (
+      <button
+        key={`${ask ? "a" : "b"}-${row.quote?.id ?? row.px}`}
+        type="button"
+        onClick={() => row.px > 0 && onPrice(row.px)}
+        className={`book-row relative grid w-full grid-cols-3 overflow-hidden px-2 text-left font-mono text-[12px] hover:bg-black/5 ${mine ? "bg-[#17875a]/10" : ""}`}
+      >
+        {row.margin > 0 ? (
+          <span
+            className="pointer-events-none absolute inset-y-0 right-0"
+            style={{ width: `${Math.max(6, Math.min(100, (row.margin / depthOf) * 100))}%`, background: ask ? "rgba(242,54,69,0.16)" : "rgba(8,153,129,0.16)" }}
+          />
+        ) : null}
+        <span className={`relative ${ask ? "text-sell" : "text-up"} ${row.quote ? "" : "opacity-70"}`}>
+          {pxText(row.px)}
+          {mine ? <span className="ml-1 text-[10px] text-ink/55">{zh ? "我" : "Me"}</span> : null}
+        </span>
+        <span className="relative text-right text-ink/80">{row.size > 0 ? row.size.toFixed(4) : "—"}</span>
+        <span className="book-total relative text-right text-ink/45">{row.margin > 0 ? row.margin.toFixed(2) : "—"}</span>
+      </button>
+    );
+  };
+  const spread = bestAsk > 0 && bestBid > 0 ? ((bestAsk - bestBid) / ((bestAsk + bestBid) / 2)) * 100 : 0;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-2 px-2 pt-1">
+        <div className="grid flex-1 grid-cols-3 text-[10px] text-ink/40">
+          <span>{zh ? "价格" : "Price"}</span>
+          <span className="text-right">BEM</span>
+          <span className="book-total text-right">{zh ? "合计" : "Total"}</span>
+        </div>
+        <select aria-label={zh ? "价格档" : "Tick"} value={String(tick)} onChange={(event) => setTick(Number(event.target.value))} className="h-6 border border-gold/30 bg-transparent px-1 font-mono text-[10px] text-ink/55 outline-none">
+          <option value="0">{zh ? "逐笔" : "Tick"}</option>
+          <option value="0.0001">0.0001</option>
+          <option value="0.001">0.001</option>
+          <option value="0.01">0.01</option>
+        </select>
+      </div>
+      <div className="book-fill">
+        {showAsks.map((row) => line(row, true))}
+        <button type="button" className="book-row flex w-full items-center justify-between border-y border-gold/30 px-2 font-mono text-sm" onClick={() => mid > 0 && onPrice(mid)}>
+          <span className={spread > 0.05 ? "text-sell" : "text-up"}>{pxText(mid)}</span>
+          <span className="text-[11px] text-ink/40">{spread > 0 ? `${spread.toFixed(3)}%` : zh ? "标记" : "Mark"}</span>
+        </button>
+        {showBids.map((row) => line(row, false))}
+      </div>
+    </div>
   );
 }

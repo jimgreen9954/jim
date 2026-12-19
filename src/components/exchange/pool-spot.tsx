@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { formatUnits, type Hex } from "viem";
 import { Kline, type Bar } from "@/components/exchange/kline";
-import { PairChevron } from "@/components/exchange/pair-chevron";
+import { PairChevron, PairFlyout } from "@/components/exchange/pair-chevron";
 import type { DeskView, TapePair } from "@/components/exchange/desk-chrome";
 import { PhoneChrome, wantedPane, type PhonePane } from "@/components/exchange/phone-desk";
 import { CoinMark } from "@/components/exchange/coin-mark";
@@ -285,6 +285,7 @@ export function PoolSpot({
     };
   }, []);
   const [pairMenu, setPairMenu] = useState(false);
+  const pairBtn = useRef<HTMLButtonElement>(null);
   const [amount, setAmount] = useState("");
   const [price, setPrice] = useState("");
   const [chase, setChase] = useState("");
@@ -980,6 +981,7 @@ export function PoolSpot({
     >
       <div className="relative flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-gold px-3 py-2">
         <button
+          ref={pairBtn}
           type="button"
           onClick={() => setPairMenu((on) => !on)}
           className="flex min-w-0 items-center gap-2"
@@ -991,8 +993,7 @@ export function PoolSpot({
             {zh ? "现货" : "Spot"}
           </span>
         </button>
-        {pairMenu ? (
-          <div className="absolute left-2 top-12 z-30 w-52 border border-gold bg-card shadow-plate">
+        <PairFlyout open={pairMenu} anchor={pairBtn}>
             <p className="px-3 pt-2 text-[10px] text-ink/40">{zh ? "热门" : "Hot"}</p>
             <button
               type="button"
@@ -1144,8 +1145,7 @@ export function PoolSpot({
             >
               {zh ? "全部市场" : "All markets"}
             </button>
-          </div>
-        ) : null}
+        </PairFlyout>
         <p className="font-mono text-sm">
           {money(mid)} <span className="text-[11px] text-ink/40">{quoteSym}</span>
         </p>

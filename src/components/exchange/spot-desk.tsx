@@ -75,7 +75,7 @@ import { markDeskFill } from "@/lib/red-packet";
 import { rememberFill, TradeLog } from "@/components/exchange/trade-foot";
 import { Kline } from "@/components/exchange/kline";
 import { CoinMark } from "@/components/exchange/coin-mark";
-import { PairChevron } from "@/components/exchange/pair-chevron";
+import { PairChevron, PairFlyout } from "@/components/exchange/pair-chevron";
 import type { DeskView } from "@/components/exchange/desk-chrome";
 import { LpPanel } from "@/components/exchange/lp-desk";
 import { pullPoolDepth, type DepthRow } from "@/lib/pool-depth";
@@ -179,6 +179,7 @@ export function SpotDesk({
   const [book, setBook] = useState<"crypto" | "stock">("crypto");
   const [pair, setPair] = useState<SpotPairId>("bem");
   const [pairMenu, setPairMenu] = useState(false);
+  const pairBtn = useRef<HTMLButtonElement>(null);
   const [upNotice, setUpNotice] = useState(false);
   const [taiNotice, setTaiNotice] = useState(false);
   useEffect(() => {
@@ -1220,6 +1221,7 @@ export function SpotDesk({
       >
         <div className="relative flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-gold px-3 py-2">
           <button
+            ref={pairBtn}
             type="button"
             onClick={() => setPairMenu((on) => !on)}
             className="flex min-w-0 items-center gap-2"
@@ -1231,8 +1233,7 @@ export function SpotDesk({
               {lang === "zh" ? "现货" : "Spot"}
             </span>
           </button>
-          {pairMenu ? (
-            <div className="absolute left-2 top-12 z-30 w-52 border border-gold bg-card shadow-plate">
+          <PairFlyout open={pairMenu} anchor={pairBtn}>
               <p className="px-3 pt-2 text-[10px] text-ink/40">{lang === "zh" ? "热门" : "Hot"}</p>
               {(
                 [
@@ -1309,8 +1310,7 @@ export function SpotDesk({
               >
                 {lang === "zh" ? "全部市场" : "All markets"}
               </button>
-            </div>
-          ) : null}
+          </PairFlyout>
           <p className="font-mono text-sm">
             {midN > 0 ? midN.toLocaleString("en-US", { maximumFractionDigits: 4 }) : "—"}{" "}
             <span className="text-[11px] text-ink/40">{quoteSym}</span>

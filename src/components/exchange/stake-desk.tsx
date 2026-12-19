@@ -15,7 +15,7 @@ import {
   type CircuitSeat,
   type LockSeat,
 } from "@/lib/tape-lock";
-import { FEE_TO, XLAYER_SAFE } from "@/lib/bsc";
+import { FEE_TO, units, pretty, XLAYER_SAFE } from "@/lib/bsc";
 import { tapeText, readTapeMine, type TapeSeat } from "@/lib/tape-mine";
 import {
   readTapePool,
@@ -43,6 +43,31 @@ import {
 import { OPEN_POOL } from "@/lib/tape-open-swap";
 import { connectXLayer, transistorHeld, XLAYER } from "@/lib/xlayer";
 import { currentAccount, onAccount } from "@/lib/wallet";
+import {
+  asTerm,
+  claimTermBem,
+  claimTermTape,
+  fundTermBem,
+  fundTermTape,
+  readTerm,
+  stakeTermBem,
+  stakeTermTape,
+  unstakeTermBem,
+  unstakeTermTape,
+  withdrawTermBem,
+  withdrawTermTape,
+  type TermState,
+} from "@/lib/tape-term";
+import { formatUnits } from "viem";
+
+const BEM_TERMS = [
+  { id: 0, zh: "三个月", en: "3 mo" },
+  { id: 1, zh: "六个月", en: "6 mo" },
+  { id: 2, zh: "九个月", en: "9 mo" },
+  { id: 3, zh: "一年", en: "1 yr" },
+  { id: 4, zh: "两年", en: "2 yr" },
+  { id: 5, zh: "三年", en: "3 yr" },
+] as const;
 
 function sgt(ts: number): string {
   if (!Number.isFinite(ts) || ts < 1_000_000_000 || ts > 10_000_000_000) return "—";
@@ -109,6 +134,16 @@ export function StakeDesk() {
   const [bad, setBad] = useState(false);
   const [busy, setBusy] = useState(false);
   const [ackWafer, setAckWafer] = useState(false);
+  const [tapeAmt, setTapeAmt] = useState("");
+  const [tapeTerm, setTapeTerm] = useState(0);
+  const [ackTape, setAckTape] = useState(false);
+  const [bemAmt, setBemAmt] = useState("");
+  const [bemTerm, setBemTerm] = useState(0);
+  const [ackBem, setAckBem] = useState(false);
+  const [fundTape, setFundTape] = useState("");
+  const [fundBem, setFundBem] = useState("");
+  const [bemBook, setBemBook] = useState<TermState | null>(null);
+  const [rev, setRev] = useState(0);
 
   useEffect(() => onAccount(setAccount), []);
 
@@ -163,6 +198,11 @@ export function StakeDesk() {
           if (!dead) setOwned(row.seats);
         })
         .catch(() => undefined);
+      readTerm(account)
+        .then((row) => {
+          if (!dead) setBemBook(row);
+        })
+        .catch(() => undefined);
       if (account)
         transistorHeld(account)
           .then((row) => {
@@ -179,7 +219,7 @@ export function StakeDesk() {
       dead = true;
       window.clearInterval(id);
     };
-  }, [account]);
+  }, [account, rev]);
 
   const say = (text: string, failed = false) => {
     setBad(failed);
@@ -1057,6 +1097,461 @@ export function StakeDesk() {
             {zh ? "签名并质押电路" : "Sign and stake the circuit"}
           </button>
         </form>
+      </article>
+
+      <article className="stake-tape border p-3">
+        <h3 className="flex items-center gap-2 font-display text-2xl italic">
+          <span className="stake-pip" style={{ background: "#8f2d51" }} />
+          TAPE
+        </h3>
+        <p className="mt-1 text-xs leading-5 text-ink/60">
+          {zh
+            ? "锁的是这个钱包里的 X Layer TAPE。到期才能取回本金。锁着的时候，池子里的 BEM 奖励可以领，本金不动。"
+            : "This locks the X Layer TAPE in this wallet. Principal waits until the date. BEM rewards can be claimed while it stays locked."}
+        </p>
+        <ul className="mt-2 max-h-56 overflow-auto border border-gold/40">
+          {(bemBook?.tapeLocks ?? [])
+            .filter((row) => row.open)
+            .map((row) => {
+              const due = Number(row.unlock) * 1000 <= Date.now();
+              const label = BEM_TERMS.find((item) => item.id === row.term);
+              return (
+                <li
+                  key={row.index}
+                  className="grid gap-1 border-t border-gold/30 px-2 py-2 text-xs sm:grid-cols-[1fr_auto] sm:items-center"
+                >
+                  <span className="font-mono">
+                    {pretty(row.amount, 8)} TAPE · {zh ? label?.zh : label?.en}
+                    <span className="mt-1 block text-ink/50">{sgt(Number(row.unlock))}</span>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy || !due}
+                    className="min-h-8 border border-gold px-2 disabled:opacity-40"
+                    onClick={() => {
+                      if (!account) return;
+                      setBusy(true);
+                      unstakeTermTape(account, row.index)
+                        .then(() => {
+                          setRev((n) => n + 1);
+                          say(zh ? "到期的 TAPE 已退回这个钱包。" : "The expired TAPE is back in this wallet.");
+                        })
+                        .catch(fail)
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    {due ? (zh ? "取回本金" : "Principal") : zh ? "未到期" : "Locked"}
+                  </button>
+                </li>
+              );
+            })}
+          {account && (bemBook?.tapeLocks ?? []).every((row) => !row.open) ? (
+            <li className="px-2 py-3 text-sm text-ink/60">
+              {zh ? "没有锁着的 TAPE。" : "No TAPE is locked."}
+            </li>
+          ) : null}
+        </ul>
+        <form
+          className="mt-3 grid gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!account) return;
+            let amount = 0n;
+            try {
+              amount = units(tapeAmt, 8);
+            } catch {
+              say(zh ? "数量不对。" : "That amount is not valid.", true);
+              return;
+            }
+            if (amount <= 0n) {
+              say(zh ? "数量不对。" : "That amount is not valid.", true);
+              return;
+            }
+            setBusy(true);
+            stakeTermTape(account, amount, asTerm(tapeTerm))
+              .then(() => {
+                setTapeAmt("");
+                setAckTape(false);
+                setRev((n) => n + 1);
+                say(zh ? "TAPE 已锁上。到期才能取回本金。" : "TAPE is locked. Principal waits until the date.");
+              })
+              .catch(fail)
+              .finally(() => setBusy(false));
+          }}
+        >
+          <p className="text-xs text-ink/60">
+            {zh
+              ? `钱包里可锁 ${bemBook ? pretty(bemBook.tapeBal, 8) : "—"} TAPE。已锁 ${bemBook ? pretty(bemBook.tapeStaked, 8) : "—"} TAPE。待领 ${bemBook ? pretty(bemBook.bemOwed, 8) : "—"} BEM。`
+              : `Unlocked ${bemBook ? pretty(bemBook.tapeBal, 8) : "—"} TAPE. Locked ${bemBook ? pretty(bemBook.tapeStaked, 8) : "—"} TAPE. Claimable ${bemBook ? pretty(bemBook.bemOwed, 8) : "—"} BEM.`}
+          </p>
+          <button
+            type="button"
+            disabled={busy || !account || !bemBook || bemBook.bemOwed === 0n}
+            className="min-h-10 border border-gold text-sm disabled:opacity-40"
+            onClick={() => {
+              if (!account) return;
+              setBusy(true);
+              claimTermBem(account)
+                .then(() => {
+                  setRev((n) => n + 1);
+                  say(zh ? "BEM 已进这个钱包。TAPE 还锁着。" : "BEM is in this wallet. The TAPE stays locked.");
+                })
+                .catch(fail)
+                .finally(() => setBusy(false));
+            }}
+          >
+            {zh ? "领取 BEM" : "Claim BEM"}
+          </button>
+          <div className="grid grid-cols-[1fr_auto] gap-2">
+            <input
+              value={tapeAmt}
+              onChange={(event) => setTapeAmt(event.target.value)}
+              inputMode="decimal"
+              placeholder={zh ? "TAPE 数量" : "TAPE amount"}
+              className="min-h-11 border border-gold bg-transparent px-2 font-mono outline-none"
+            />
+            <button
+              type="button"
+              className="min-h-11 border border-gold px-3 text-xs"
+              onClick={() => bemBook && setTapeAmt(formatUnits(bemBook.tapeBal, 8))}
+            >
+              {zh ? "全部" : "All"}
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            {BEM_TERMS.map((row) => (
+              <button
+                key={row.id}
+                type="button"
+                onClick={() => {
+                  setTapeTerm(row.id);
+                  setAckTape(false);
+                }}
+                className={`min-h-10 border px-1 text-xs ${tapeTerm === row.id ? "border-ink bg-ink text-paper" : "border-gold"}`}
+              >
+                {zh ? row.zh : row.en}
+              </button>
+            ))}
+          </div>
+          <p className="border border-sell/40 px-2 py-2 text-xs leading-5">
+            {zh
+              ? `这笔 TAPE 锁 ${BEM_TERMS[tapeTerm]?.zh}。到期前不能取回本金。要签两笔：先授权，再锁上。`
+              : `This TAPE locks for ${BEM_TERMS[tapeTerm]?.en}. Principal cannot leave early. Two signatures: approve, then lock.`}
+          </p>
+          <label className="flex gap-2 text-xs">
+            <input type="checkbox" checked={ackTape} onChange={(event) => setAckTape(event.target.checked)} />
+            {zh ? "我知道到期前本金取不回" : "I know the principal cannot leave early"}
+          </label>
+          <button
+            type="submit"
+            disabled={busy || !account || !ackTape || !tapeAmt.trim()}
+            className="min-h-11 bg-ink text-paper disabled:opacity-40"
+          >
+            {zh ? "签名并锁仓 TAPE" : "Sign and lock TAPE"}
+          </button>
+        </form>
+      </article>
+
+      <article className="stake-bem border p-3">
+        <h3 className="flex items-center gap-2 font-display text-2xl italic">
+          <span className="stake-pip" style={{ background: "#d6b25e" }} />
+          BEM
+        </h3>
+        <p className="mt-1 text-xs leading-5 text-ink/60">
+          {zh
+            ? "锁的是这个钱包里的 X Layer BEM。到期才能取回本金。锁着的时候，池子里的 TAPE 奖励可以领，本金不动。"
+            : "This locks the X Layer BEM in this wallet. Principal waits until the date. TAPE rewards can be claimed while it stays locked."}
+        </p>
+        <ul className="mt-2 max-h-56 overflow-auto border border-gold/40">
+          {(bemBook?.bemLocks ?? [])
+            .filter((row) => row.open)
+            .map((row) => {
+              const due = Number(row.unlock) * 1000 <= Date.now();
+              const label = BEM_TERMS.find((item) => item.id === row.term);
+              return (
+                <li
+                  key={row.index}
+                  className="grid gap-1 border-t border-gold/30 px-2 py-2 text-xs sm:grid-cols-[1fr_auto] sm:items-center"
+                >
+                  <span className="font-mono">
+                    {pretty(row.amount, 8)} BEM · {zh ? label?.zh : label?.en}
+                    <span className="mt-1 block text-ink/50">{sgt(Number(row.unlock))}</span>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy || !due}
+                    className="min-h-8 border border-gold px-2 disabled:opacity-40"
+                    onClick={() => {
+                      if (!account) return;
+                      setBusy(true);
+                      unstakeTermBem(account, row.index)
+                        .then(() => {
+                          setRev((n) => n + 1);
+                          say(zh ? "到期的 BEM 已退回这个钱包。" : "The expired BEM is back in this wallet.");
+                        })
+                        .catch(fail)
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    {due ? (zh ? "取回本金" : "Principal") : zh ? "未到期" : "Locked"}
+                  </button>
+                </li>
+              );
+            })}
+          {account && (bemBook?.bemLocks ?? []).every((row) => !row.open) ? (
+            <li className="px-2 py-3 text-sm text-ink/60">
+              {zh ? "没有锁着的 BEM。" : "No BEM is locked."}
+            </li>
+          ) : null}
+        </ul>
+        <form
+          className="mt-3 grid gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!account) return;
+            let amount = 0n;
+            try {
+              amount = units(bemAmt, 8);
+            } catch {
+              say(zh ? "数量不对。" : "That amount is not valid.", true);
+              return;
+            }
+            if (amount <= 0n) {
+              say(zh ? "数量不对。" : "That amount is not valid.", true);
+              return;
+            }
+            setBusy(true);
+            stakeTermBem(account, amount, asTerm(bemTerm))
+              .then(() => {
+                setBemAmt("");
+                setAckBem(false);
+                setRev((n) => n + 1);
+                say(zh ? "BEM 已锁上。到期才能取回本金。" : "BEM is locked. Principal waits until the date.");
+              })
+              .catch(fail)
+              .finally(() => setBusy(false));
+          }}
+        >
+          <p className="text-xs text-ink/60">
+            {zh
+              ? `钱包里可锁 ${bemBook ? pretty(bemBook.bemBal, 8) : "—"} BEM。已锁 ${bemBook ? pretty(bemBook.bemStaked, 8) : "—"} BEM。待领 ${bemBook ? pretty(bemBook.tapeOwed, 8) : "—"} TAPE。`
+              : `Unlocked ${bemBook ? pretty(bemBook.bemBal, 8) : "—"} BEM. Locked ${bemBook ? pretty(bemBook.bemStaked, 8) : "—"} BEM. Claimable ${bemBook ? pretty(bemBook.tapeOwed, 8) : "—"} TAPE.`}
+          </p>
+          <button
+            type="button"
+            disabled={busy || !account || !bemBook || bemBook.tapeOwed === 0n}
+            className="min-h-10 border border-gold text-sm disabled:opacity-40"
+            onClick={() => {
+              if (!account) return;
+              setBusy(true);
+              claimTermTape(account)
+                .then(() => {
+                  setRev((n) => n + 1);
+                  say(zh ? "TAPE 已进这个钱包。BEM 还锁着。" : "TAPE is in this wallet. The BEM stays locked.");
+                })
+                .catch(fail)
+                .finally(() => setBusy(false));
+            }}
+          >
+            {zh ? "领取 TAPE" : "Claim TAPE"}
+          </button>
+          <div className="grid grid-cols-[1fr_auto] gap-2">
+            <input
+              value={bemAmt}
+              onChange={(event) => setBemAmt(event.target.value)}
+              inputMode="decimal"
+              placeholder={zh ? "BEM 数量" : "BEM amount"}
+              className="min-h-11 border border-gold bg-transparent px-2 font-mono outline-none"
+            />
+            <button
+              type="button"
+              className="min-h-11 border border-gold px-3 text-xs"
+              onClick={() => bemBook && setBemAmt(formatUnits(bemBook.bemBal, 8))}
+            >
+              {zh ? "全部" : "All"}
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            {BEM_TERMS.map((row) => (
+              <button
+                key={row.id}
+                type="button"
+                onClick={() => {
+                  setBemTerm(row.id);
+                  setAckBem(false);
+                }}
+                className={`min-h-10 border px-1 text-xs ${bemTerm === row.id ? "border-ink bg-ink text-paper" : "border-gold"}`}
+              >
+                {zh ? row.zh : row.en}
+              </button>
+            ))}
+          </div>
+          <p className="border border-sell/40 px-2 py-2 text-xs leading-5">
+            {zh
+              ? `这笔 BEM 锁 ${BEM_TERMS[bemTerm]?.zh}。到期前不能取回本金。要签两笔：先授权，再锁上。`
+              : `This BEM locks for ${BEM_TERMS[bemTerm]?.en}. Principal cannot leave early. Two signatures: approve, then lock.`}
+          </p>
+          <label className="flex gap-2 text-xs">
+            <input type="checkbox" checked={ackBem} onChange={(event) => setAckBem(event.target.checked)} />
+            {zh ? "我知道到期前本金取不回" : "I know the principal cannot leave early"}
+          </label>
+          <button
+            type="submit"
+            disabled={busy || !account || !ackBem || !bemAmt.trim()}
+            className="min-h-11 bg-ink text-paper disabled:opacity-40"
+          >
+            {zh ? "签名并锁仓 BEM" : "Sign and lock BEM"}
+          </button>
+        </form>
+      </article>
+
+      <article className="border p-3">
+        <h3 className="font-display text-2xl italic">{zh ? "充奖励" : "Add rewards"}</h3>
+        <p className="mt-1 text-xs leading-5 text-ink/60">
+          {zh
+            ? "没有最低额。充进多少，就按 365 天分给正在锁的人，按各自锁的数量占比。给锁 TAPE 的人充 BEM，给锁 BEM 的人充 TAPE。已经记到某个人头上的，只有这个人能领，领的就是页面上「待领」那一笔。还没开始分的，只有充进去的那个钱包能退。"
+            : "There is no minimum. What you add is shared over 365 days by the people locked then, in proportion to what they locked. BEM pays people who locked TAPE. TAPE pays people who locked BEM. Once an amount is booked to a wallet, only that wallet can claim it, and the claim is the pending figure. Only the wallet that added a reward can take back the part that has not started."}
+        </p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <div className="border border-gold/40 px-2 py-2 text-xs leading-5">
+            <p>{zh ? "给锁 TAPE 的人" : "For locked TAPE"}</p>
+            <p className="mt-1 font-mono">
+              {zh ? "待分" : "Left"} {bemBook ? pretty(bemBook.bemPot, 8) : "—"} BEM
+            </p>
+            <p className="font-mono">
+              {zh ? "大约每天一共" : "About a day, all of them"} {bemBook ? pretty(bemBook.bemPot / 365n, 8) : "—"} BEM
+            </p>
+            <p className="font-mono text-ink/50">
+              {zh ? "你还可退" : "Yours to take back"} {bemBook ? pretty(bemBook.bemSponsor, 8) : "—"} BEM
+            </p>
+          </div>
+          <div className="border border-gold/40 px-2 py-2 text-xs leading-5">
+            <p>{zh ? "给锁 BEM 的人" : "For locked BEM"}</p>
+            <p className="mt-1 font-mono">
+              {zh ? "待分" : "Left"} {bemBook ? pretty(bemBook.tapePot, 8) : "—"} TAPE
+            </p>
+            <p className="font-mono">
+              {zh ? "大约每天一共" : "About a day, all of them"} {bemBook ? pretty(bemBook.tapePot / 365n, 8) : "—"} TAPE
+            </p>
+            <p className="font-mono text-ink/50">
+              {zh ? "你还可退" : "Yours to take back"} {bemBook ? pretty(bemBook.tapeSponsor, 8) : "—"} TAPE
+            </p>
+          </div>
+        </div>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <form
+            className="grid gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!account) return;
+              let amount = 0n;
+              try {
+                amount = units(fundBem, 8);
+              } catch {
+                say(zh ? "数量不对。" : "That amount is not valid.", true);
+                return;
+              }
+              if (amount <= 0n) {
+                say(zh ? "数量不对。" : "That amount is not valid.", true);
+                return;
+              }
+              setBusy(true);
+              fundTermBem(account, amount)
+                .then(() => {
+                  setFundBem("");
+                  setRev((n) => n + 1);
+                  say(zh ? "BEM 奖励已充入。锁着 TAPE 的人按占比领取。" : "BEM reward is in. People who locked TAPE claim their share.");
+                })
+                .catch(fail)
+                .finally(() => setBusy(false));
+            }}
+          >
+            <input
+              value={fundBem}
+              onChange={(event) => setFundBem(event.target.value)}
+              inputMode="decimal"
+              placeholder={zh ? "充入 BEM" : "BEM to add"}
+              className="min-h-11 border border-gold bg-transparent px-2 font-mono outline-none"
+            />
+            <button type="submit" disabled={busy || !account || !fundBem.trim()} className="min-h-11 bg-ink text-paper disabled:opacity-40">
+              {zh ? "充 BEM，给锁 TAPE 的人" : "Add BEM for locked TAPE"}
+            </button>
+            <button
+              type="button"
+              disabled={busy || !account || !bemBook || bemBook.bemSponsor === 0n}
+              className="min-h-10 border border-gold text-sm disabled:opacity-40"
+              onClick={() => {
+                if (!account) return;
+                setBusy(true);
+                withdrawTermBem(account, 0n)
+                  .then(() => {
+                    setRev((n) => n + 1);
+                    say(zh ? "还没分出的 BEM 已退回。已经记给用户的退不回。" : "Unstarted BEM is back. Amounts already booked to users stay theirs.");
+                  })
+                  .catch(fail)
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {zh ? "退还没分出的 BEM" : "Take back unstarted BEM"}
+            </button>
+          </form>
+          <form
+            className="grid gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!account) return;
+              let amount = 0n;
+              try {
+                amount = units(fundTape, 8);
+              } catch {
+                say(zh ? "数量不对。" : "That amount is not valid.", true);
+                return;
+              }
+              if (amount <= 0n) {
+                say(zh ? "数量不对。" : "That amount is not valid.", true);
+                return;
+              }
+              setBusy(true);
+              fundTermTape(account, amount)
+                .then(() => {
+                  setFundTape("");
+                  setRev((n) => n + 1);
+                  say(zh ? "TAPE 奖励已充入。锁着 BEM 的人按占比领取。" : "TAPE reward is in. People who locked BEM claim their share.");
+                })
+                .catch(fail)
+                .finally(() => setBusy(false));
+            }}
+          >
+            <input
+              value={fundTape}
+              onChange={(event) => setFundTape(event.target.value)}
+              inputMode="decimal"
+              placeholder={zh ? "充入 TAPE" : "TAPE to add"}
+              className="min-h-11 border border-gold bg-transparent px-2 font-mono outline-none"
+            />
+            <button type="submit" disabled={busy || !account || !fundTape.trim()} className="min-h-11 bg-ink text-paper disabled:opacity-40">
+              {zh ? "充 TAPE，给锁 BEM 的人" : "Add TAPE for locked BEM"}
+            </button>
+            <button
+              type="button"
+              disabled={busy || !account || !bemBook || bemBook.tapeSponsor === 0n}
+              className="min-h-10 border border-gold text-sm disabled:opacity-40"
+              onClick={() => {
+                if (!account) return;
+                setBusy(true);
+                withdrawTermTape(account, 0n)
+                  .then(() => {
+                    setRev((n) => n + 1);
+                    say(zh ? "还没分出的 TAPE 已退回。已经记给用户的退不回。" : "Unstarted TAPE is back. Amounts already booked to users stay theirs.");
+                  })
+                  .catch(fail)
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {zh ? "退还没分出的 TAPE" : "Take back unstarted TAPE"}
+            </button>
+          </form>
+        </div>
       </article>
 
       {!account ? (

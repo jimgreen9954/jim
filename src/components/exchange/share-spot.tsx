@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatUnits, type Hex } from "viem";
 import { tapeText, readTapePace } from "@/lib/tape-mine";
 import { usdtText } from "@/lib/tape-spot";
@@ -7,7 +7,7 @@ import { Kline, type Bar } from "@/components/exchange/kline";
 import { PhoneChrome, wantedPane, type PhonePane } from "@/components/exchange/phone-desk";
 import { CoinMark } from "@/components/exchange/coin-mark";
 import { SpotStats } from "@/components/exchange/spot-stats";
-import { PairChevron } from "@/components/exchange/pair-chevron";
+import { PairChevron, PairFlyout } from "@/components/exchange/pair-chevron";
 import type { DeskView } from "@/components/exchange/desk-chrome";
 import { currentAccount, onAccount } from "@/lib/wallet";
 import { connectXLayer } from "@/lib/xlayer";
@@ -390,6 +390,7 @@ export function HashSpot({
   const [mode, setMode] = useState<"market" | "limit" | "chase" | "scale" | "twap">("market");
   const [menu, setMenu] = useState(false);
   const [pairMenu, setPairMenu] = useState(false);
+  const pairBtn = useRef<HTMLButtonElement>(null);
   const [tab, setTab] = useState<"book" | "tape">("book");
   const [dock, setDock] = useState<"bal" | "rest" | "twap" | "chase" | "fills">("bal");
   const [hideDust, setHideDust] = useState(false);
@@ -740,14 +741,13 @@ export function HashSpot({
   return (
     <section className="phone-desk spot-split min-w-0 overflow-hidden border border-gold bg-card" data-phone={phone}>
       <div className="relative flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-gold px-3 py-2">
-        <button type="button" onClick={() => setPairMenu((on) => !on)} className="flex min-w-0 items-center gap-2">
+        <button ref={pairBtn} type="button" onClick={() => setPairMenu((on) => !on)} className="flex min-w-0 items-center gap-2">
           <CoinMark id="tape" />
           <span className="truncate text-lg font-medium tracking-tight">TAPE算力/USDT0</span>
           <PairChevron up={pairMenu} />
           <span className="lev-chip shrink-0 rounded px-1.5 py-0.5 text-[11px]">{zh ? "现货" : "Spot"}</span>
         </button>
-        {pairMenu ? (
-          <div className="absolute left-2 top-12 z-30 w-52 border border-gold bg-card shadow-plate">
+        <PairFlyout open={pairMenu} anchor={pairBtn}>
             <p className="px-3 pt-2 text-[10px] text-ink/40">{zh ? "热门" : "Hot"}</p>
             <button type="button" className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70" onClick={() => { setPairMenu(false); onJump?.({ kind: "pancake", pair: "bembnb" }); }}>BEM/BNB</button>
             <button type="button" className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70" onClick={() => { setPairMenu(false); onJump?.({ kind: "pancake", pair: "bemokb" }); }}>BEM/OKB</button>
@@ -760,8 +760,7 @@ export function HashSpot({
             <button type="button" className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70" onClick={() => { setPairMenu(false); onJump?.({ kind: "tape", market: 0, pair: "usdt" }); }}>TAPE/USDT0</button>
             <button type="button" className="block h-10 w-full bg-foil px-3 text-left text-sm" onClick={() => setPairMenu(false)}>TAPE算力/USDT0</button>
             <button type="button" className="block h-10 w-full border-t border-gold/40 px-3 text-left text-sm text-ink/60" onClick={() => { setPairMenu(false); onMarkets?.(); }}>{zh ? "全部市场" : "All markets"}</button>
-          </div>
-        ) : null}
+        </PairFlyout>
         <p className="font-mono text-sm">{money(midN)} <span className="text-[11px] text-ink/40">USDT0</span></p>
         <SpotStats
           zh={zh}

@@ -27,7 +27,7 @@ export function SpotStats({
   volUnit: string;
 }) {
   return (
-    <div className="hl-stats">
+    <div className="hl-stats mv-stats">
       <p className="hl-stat">
         <span>{zh ? "市值" : "Market cap"}</span>
         <b>{show(cap, capUnit)}</b>

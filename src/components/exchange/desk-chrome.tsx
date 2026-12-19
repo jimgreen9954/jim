@@ -196,7 +196,7 @@ const ROWS: Row[] = [
   {
     id: "bemcoin",
     view: { kind: "perp", chain: "bsc", coin: "bembsc" },
-    symbol: "BEM-USD",
+    symbol: "BEM-USD · BSC",
     kind: "perp",
     tag: "币本位",
     where: "BSC",
@@ -207,7 +207,7 @@ const ROWS: Row[] = [
   {
     id: "bemcoinx",
     view: { kind: "perp", chain: "xlayer", coin: "bemx" },
-    symbol: "BEM-USD",
+    symbol: "BEM-USD · X Layer",
     kind: "perp",
     tag: "币本位",
     where: "X Layer",
@@ -605,7 +605,7 @@ export function MarketSheet({
                             {row.lev}
                           </span>
                         ) : null}
-                        <span className={`ml-2 text-[10px] ${row.tag === "币本位" ? "" : "text-ink/40"}`} style={row.tag === "币本位" ? { color: "#c4a484" } : undefined}>
+                        <span className={`ml-2 text-[10px] ${row.tag === "币本位" ? "text-[#c4a484]" : "text-ink/40"}`}>
                           {row.tag === "现货"
                             ? zh
                               ? "现货"
@@ -614,6 +614,10 @@ export function MarketSheet({
                               ? zh
                                 ? "永续"
                                 : "Perp"
+                              : row.tag === "币本位"
+                                ? zh
+                                  ? `${row.where} · 币本位`
+                                  : `${row.where} · Coin`
                               : row.tag === "美股"
                                 ? zh
                                   ? "美股"

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { encodeFunctionData, formatUnits, parseAbi, type Hex } from "viem";
+import { formatUnits, parseUnits, encodeFunctionData, parseAbi, type Hex } from "viem";
 import { BSC, bscClient } from "@/lib/bsc";
 import { FEE_ONCE } from "@/lib/fee-pack";
 import { FAB, FAB_BEM } from "@/lib/fab";
@@ -19,6 +19,8 @@ import { TAPE_TOKEN } from "@/lib/tape-pool";
 import { UP_POOL } from "@/lib/up-official";
 import { TAI_POOL } from "@/lib/tai-official";
 import { TAI_BOOK } from "@/lib/tai-ship";
+import { inverseAddress } from "@/lib/bem-inverse";
+import { TAPE_BEM } from "@/lib/tape-pool";
 import { useExchange } from "@/lib/exchange-store";
 import { xClient } from "@/lib/xlayer";
 import { currentAccount, ensureProvider, onAccount, switchDeskChain } from "@/lib/wallet";
@@ -49,9 +51,13 @@ type Row = {
   spender: Hex;
   who: string;
   permit?: Hex;
+  /** Coin-margin books take a typed amount. They are not an unlimited approval. */
+  amount?: boolean;
 };
 
 const ROWS: Row[] = [
+  { id: "bsc-bem-coin", chain: 56, what: "币本位", token: BSC.bem, symbol: "BEM", spender: inverseAddress("bsc") as Hex, who: "BEM 币本位", amount: true },
+  { id: "x-bem-coin", chain: 196, what: "币本位", token: TAPE_BEM, symbol: "BEM", spender: inverseAddress("xlayer") as Hex, who: "BEM 币本位", amount: true },
   { id: "bsc-usdt-spot", chain: 56, what: "现货", token: BSC.usdt, symbol: "USDT", spender: BSC.router, who: "现货路由" },
   { id: "bsc-bem-spot", chain: 56, what: "现货", token: BSC.bem, symbol: "BEM", spender: BSC.router, who: "现货路由" },
   { id: "bsc-bem-bnb", chain: 56, what: "现货", token: BSC.bem, symbol: "BEM", spender: BSC.router, who: "BEM/BNB" },
@@ -106,6 +112,7 @@ export function AllowDesk() {
   const [digits, setDigits] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [qty, setQty] = useState<Record<string, string>>({});
   useEffect(() => onAccount(setAccount), []);
   useEffect(() => {
     if (!account) {
@@ -163,6 +170,22 @@ export function AllowDesk() {
     const eth = await ensureProvider();
     await switchDeskChain(row.chain);
     const now = Math.floor(Date.now() / 1000);
+    let value = grant ? MAX : 0n;
+    if (row.amount) {
+      if (!grant) value = 0n;
+      else {
+        const text = (qty[row.id] ?? "").trim();
+        const dec = digits[row.token];
+        if (dec == null) throw new Error("digits");
+        if (!/^\d+(\.\d+)?$/.test(text)) throw new Error("amount");
+        try {
+          value = parseUnits(text, dec);
+        } catch {
+          throw new Error("amount");
+        }
+        if (value <= 0n) throw new Error("amount");
+      }
+    }
     const data = row.permit
       ? encodeFunctionData({
           abi: permitAbi,
@@ -172,7 +195,7 @@ export function AllowDesk() {
       : encodeFunctionData({
           abi: erc20,
           functionName: "approve",
-          args: [row.spender, grant ? MAX : 0n],
+          args: [row.spender, row.amount ? value : grant ? MAX : 0n],
         });
     const to = row.permit ? PERMIT2 : row.token;
     const hash = (await eth.request({
@@ -189,6 +212,8 @@ export function AllowDesk() {
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : "";
         if ((err as { code?: number }).code === 4001) setNote(zh ? "你在钱包里取消了。" : "Cancelled in the wallet.");
+        else if (message === "amount") setNote(zh ? "先填要授的 BEM 数量。" : "Enter the BEM amount first.");
+        else if (message === "digits") setNote(zh ? "额度还在读。等一下再点。" : "The allowance is still loading. Wait, then tap again.");
         else if (/non-zero|approve/i.test(message))
           setNote(zh ? "授权额度还不够。再点一次「授权」，授更多。" : "The allowance is still not enough. Tap Allow again to authorize more.");
         else setNote(message ? message.slice(0, 140) : zh ? "没有写上。" : "It was not written.");
@@ -211,8 +236,8 @@ export function AllowDesk() {
       <h1 className="text-base">{zh ? "授权" : "Allowances"}</h1>
       <p className="mt-1 text-xs text-ink/70">
         {zh
-          ? "没有额度时，下单会弹出授权。额度不够这一笔时，来这里点「授权」再授更多。取消才是把额度改成 0。"
-          : "A first order opens an approval. If that allowance is not enough, tap Allow here to authorize more. Cancel is what sets it to zero."}
+          ? "没有额度时，下单会弹出授权。额度不够这一笔时，来这里点「授权」再授更多。取消才是把额度改成 0。币本位填 BEM 数量再授权，不会授成无限。旧额度不是 0 又不够下一笔时，先取消再授。"
+          : "A first order opens an approval. If that allowance is not enough, tap Allow here to authorize more. Cancel is what sets it to zero. Coin margin takes a BEM amount. It is not unlimited. A leftover that is not zero and is too small must be cancelled first."}
       </p>
       {!account ? <p className="mt-3 text-sm text-ink/70">{zh ? "先登录。" : "Log in first."}</p> : null}
       <ul className="mt-3 divide-y divide-gold/30 border border-gold/40">
@@ -225,6 +250,17 @@ export function AllowDesk() {
               <span className="mt-0.5 block font-mono text-[11px] text-ink/45">{short(row.permit ?? row.spender)}</span>
             </span>
             <span className="w-16 text-right text-xs">{shown(row)}</span>
+            {row.amount ? (
+              <input
+                inputMode="decimal"
+                value={qty[row.id] ?? ""}
+                onChange={(event) =>
+                  setQty((prev) => ({ ...prev, [row.id]: event.target.value.replace(/[^\d.]/g, "") }))
+                }
+                placeholder={zh ? "数量" : "Amount"}
+                className="h-8 w-24 border border-gold/50 bg-transparent px-2 font-mono text-xs outline-none"
+              />
+            ) : null}
             <button
               type="button"
               className="h-8 border border-gold px-2 text-xs disabled:opacity-40"
