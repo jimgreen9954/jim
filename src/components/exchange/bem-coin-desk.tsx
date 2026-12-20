@@ -438,7 +438,7 @@ export function BemCoinDesk({
               </p>
             ))}
           </div>
-          <div className="ml-auto text-right leading-tight xl:hidden">
+          <div className="desk-px ml-auto text-right leading-tight xl:hidden">
             <p className={`font-mono text-lg tabular-nums ${drift == null || drift >= 0 ? "text-up" : "text-sell"}`}>{pxText(markN > 0 ? markN : dayLast)}</p>
             <p className={`font-mono text-[11px] tabular-nums ${drift == null ? "text-ink/45" : drift < 0 ? "text-sell" : "text-up"}`}>
               {drift != null ? `${drift >= 0 ? "+" : ""}${(drift * 100).toFixed(2)}%` : "—"}

@@ -242,41 +242,47 @@ export function AllowDesk() {
       {!account ? <p className="mt-3 text-sm text-ink/70">{zh ? "先登录。" : "Log in first."}</p> : null}
       <ul className="mt-3 divide-y divide-gold/30 border border-gold/40">
         {ROWS.map((row) => (
-          <li key={row.id} className="flex flex-wrap items-center gap-2 px-2 py-2 text-sm">
-            <span className="w-16 shrink-0 text-xs text-ink/55">{row.chain === 56 ? "BSC" : "X Layer"}</span>
-            <span className="min-w-0 flex-1">
-              <span className="text-ink/55">{row.what}</span> {row.symbol}
-              <span className="text-ink/55"> → {row.who}</span>
-              <span className="mt-0.5 block font-mono text-[11px] text-ink/45">{short(row.permit ?? row.spender)}</span>
-            </span>
-            <span className="w-16 text-right text-xs">{shown(row)}</span>
-            {row.amount ? (
-              <input
-                inputMode="decimal"
-                value={qty[row.id] ?? ""}
-                onChange={(event) =>
-                  setQty((prev) => ({ ...prev, [row.id]: event.target.value.replace(/[^\d.]/g, "") }))
-                }
-                placeholder={zh ? "数量" : "Amount"}
-                className="h-8 w-24 border border-gold/50 bg-transparent px-2 font-mono text-xs outline-none"
-              />
-            ) : null}
-            <button
-              type="button"
-              className="h-8 border border-gold px-2 text-xs disabled:opacity-40"
-              disabled={!account || busy !== null}
-              onClick={() => run(row, true)}
-            >
-              {busy === row.id ? "…" : zh ? "授权" : "Allow"}
-            </button>
-            <button
-              type="button"
-              className="h-8 border border-sell px-2 text-xs text-sell disabled:opacity-40"
-              disabled={!account || busy !== null}
-              onClick={() => run(row, false)}
-            >
-              {zh ? "取消" : "Cancel"}
-            </button>
+          <li key={row.id} className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <span className="w-14 shrink-0 pt-0.5 text-[11px] text-ink/45">{row.chain === 56 ? "BSC" : "X Layer"}</span>
+              <span className="min-w-0">
+                <span className="block truncate text-sm">
+                  <span className="text-ink/55">{row.what}</span> {row.symbol}
+                  <span className="text-ink/55"> → {row.who}</span>
+                </span>
+                <span className="mt-0.5 block font-mono text-[11px] text-ink/40">{short(row.permit ?? row.spender)}</span>
+              </span>
+            </div>
+            <div className="flex items-center justify-end gap-2 pl-[4.25rem] sm:pl-0">
+              <span className="mr-auto text-xs tabular-nums text-ink/70 sm:mr-0 sm:w-14 sm:text-right">{shown(row)}</span>
+              {row.amount ? (
+                <input
+                  inputMode="decimal"
+                  value={qty[row.id] ?? ""}
+                  onChange={(event) =>
+                    setQty((prev) => ({ ...prev, [row.id]: event.target.value.replace(/[^\d.]/g, "") }))
+                  }
+                  placeholder={zh ? "数量" : "Amount"}
+                  className="h-8 w-[5.5rem] border border-gold/50 bg-transparent px-2 font-mono text-xs outline-none"
+                />
+              ) : null}
+              <button
+                type="button"
+                className="h-8 shrink-0 border border-gold px-2 text-xs disabled:opacity-40"
+                disabled={!account || busy !== null}
+                onClick={() => run(row, true)}
+              >
+                {busy === row.id ? "…" : zh ? "授权" : "Allow"}
+              </button>
+              <button
+                type="button"
+                className="h-8 shrink-0 border border-sell px-2 text-xs text-sell disabled:opacity-40"
+                disabled={!account || busy !== null}
+                onClick={() => run(row, false)}
+              >
+                {zh ? "取消" : "Cancel"}
+              </button>
+            </div>
           </li>
         ))}
       </ul>

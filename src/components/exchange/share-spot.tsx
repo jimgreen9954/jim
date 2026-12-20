@@ -761,7 +761,9 @@ export function HashSpot({
             <button type="button" className="block h-10 w-full bg-foil px-3 text-left text-sm" onClick={() => setPairMenu(false)}>TAPE算力/USDT0</button>
             <button type="button" className="block h-10 w-full border-t border-gold/40 px-3 text-left text-sm text-ink/60" onClick={() => { setPairMenu(false); onMarkets?.(); }}>{zh ? "全部市场" : "All markets"}</button>
         </PairFlyout>
-        <p className="font-mono text-sm">{money(midN)} <span className="text-[11px] text-ink/40">USDT0</span></p>
+        <div className="desk-px ml-auto text-right leading-tight xl:ml-0">
+          <p className="font-mono text-sm">{money(midN)} <span className="text-[11px] text-ink/40">USDT0</span></p>
+        </div>
         <SpotStats
           zh={zh}
           cap={

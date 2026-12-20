@@ -1146,12 +1146,14 @@ export function PoolSpot({
               {zh ? "全部市场" : "All markets"}
             </button>
         </PairFlyout>
-        <p className="font-mono text-sm">
-          {money(mid)} <span className="text-[11px] text-ink/40">{quoteSym}</span>
-        </p>
-        <p className={`font-mono text-sm ${(book?.change ?? 0) < 0 ? "text-sell" : "text-up"}`}>
-          {book ? `${book.change >= 0 ? "+" : ""}${(book.change * 100).toFixed(2)}%` : "—"}
-        </p>
+        <div className="desk-px ml-auto text-right leading-tight xl:ml-0">
+          <p className="font-mono text-sm">
+            {money(mid)} <span className="text-[11px] text-ink/40">{quoteSym}</span>
+          </p>
+          <p className={`font-mono text-[11px] ${(book?.change ?? 0) < 0 ? "text-sell" : "text-up"}`}>
+            {book ? `${book.change >= 0 ? "+" : ""}${(book.change * 100).toFixed(2)}%` : "—"}
+          </p>
+        </div>
         <SpotStats
           zh={zh}
           cap={supply != null && (book?.price ?? 0) > 0 ? supply * (book?.price ?? 0) : null}

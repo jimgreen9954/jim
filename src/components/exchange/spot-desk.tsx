@@ -1311,13 +1311,15 @@ export function SpotDesk({
                 {lang === "zh" ? "全部市场" : "All markets"}
               </button>
           </PairFlyout>
-          <p className="font-mono text-sm">
-            {midN > 0 ? midN.toLocaleString("en-US", { maximumFractionDigits: 4 }) : "—"}{" "}
-            <span className="text-[11px] text-ink/40">{quoteSym}</span>
-          </p>
-          <p className={`font-mono text-sm ${change < 0 ? "text-sell" : "text-up"}`}>
-            {midN > 0 ? `${change >= 0 ? "+" : ""}${(change * 100).toFixed(2)}%` : "—"}
-          </p>
+          <div className="desk-px ml-auto text-right leading-tight xl:ml-0">
+            <p className="font-mono text-sm">
+              {midN > 0 ? midN.toLocaleString("en-US", { maximumFractionDigits: 4 }) : "—"}{" "}
+              <span className="text-[11px] text-ink/40">{quoteSym}</span>
+            </p>
+            <p className={`font-mono text-[11px] ${change < 0 ? "text-sell" : "text-up"}`}>
+              {midN > 0 ? `${change >= 0 ? "+" : ""}${(change * 100).toFixed(2)}%` : "—"}
+            </p>
+          </div>
           <SpotStats
             zh={lang === "zh"}
             cap={supply != null && midN > 0 ? supply * midN : null}
