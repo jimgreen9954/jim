@@ -11,6 +11,7 @@ import {
   bemText,
   cancelInverse,
   closeInverse,
+  deployInverse,
   liquidateInverse,
   openInverse,
   pushInverse,
@@ -130,9 +131,11 @@ export function BemCoinDesk({
   const high = day.length ? Math.max(...day.map((bar) => bar.h)) : 0;
   const low = day.length ? Math.min(...day.map((bar) => bar.l)) : 0;
   const typedMargin = Number(margin);
-  const usePx = style === "market" ? markN : Number(price) || markN;
-  const notional = typedMargin > 0 && lev > 0 ? typedMargin * lev : 0;
   const spotN = dayLast > 0 ? dayLast : spot;
+  const follows = Boolean(snap?.follows);
+  const quoted = follows && spotN > 0 ? spotN : markN;
+  const usePx = style === "market" ? quoted : Number(price) || quoted;
+  const notional = typedMargin > 0 && lev > 0 ? typedMargin * lev : 0;
 
   useEffect(() => {
     let dead = false;
@@ -234,6 +237,8 @@ export function BemCoinDesk({
   const fail = (error: unknown) => {
     const code = error instanceof Error ? error.message : "";
     if (code === "safe") say(zh ? "这一笔只有多签能记。" : "Only the multisig can post that.", true);
+    else if (code === "leader") say(zh ? "这个钱包不是多签的签名地址。" : "This wallet is not a signer of the multisig.", true);
+    else if (code === "second") say(zh ? "已记下这个地址的签名。换成另一个签名地址再点一次。" : "This signature is saved. Switch to the other signer and tap again.", true);
     else if (code === "more") say(zh ? "之前的授权还在。先到授权页清掉，再来。" : "An older approval is still open. Clear it, then try again.", true);
     else if (code === "amount") say(zh ? "保证金要在 1 到 5000 BEM。" : "Margin has to be from 1 to 5000 BEM.", true);
     else if (code === "lev") say(zh ? "杠杆是 1 到 20。" : "Leverage is 1 to 20.", true);
@@ -301,7 +306,7 @@ export function BemCoinDesk({
       say(zh ? `${chainLabel} 的账本还没读到。等一下再点，不要当成已经成交。` : `${chainLabel} book has not loaded. Wait and tap again. Nothing was sent.`, true);
       return;
     }
-    if (snap.mark === 0n) {
+    if (!follows && snap.mark === 0n) {
       if (!isSafe) {
         say(
           zh
@@ -319,7 +324,7 @@ export function BemCoinDesk({
       run(() => pushInverse(chain, account, posted), zh ? `${chainLabel} 的标记已记下。现在可以开仓。` : `${chainLabel} mark is posted. Opens can start.`);
       return;
     }
-    if (!fresh) {
+    if (!follows && !fresh) {
       const posted = postText();
       if (!posted || posted === "—") {
         say(zh ? "先填一个靠近标记的美元价，再更新。" : "Enter a dollar price near the mark, then update it.", true);
@@ -348,7 +353,7 @@ export function BemCoinDesk({
       say(zh ? "先填写保证金。开多少就是多少，不会默认做多 1 个币。" : "Enter the margin first. The order uses that amount. It does not default to 1 coin.", true);
       return;
     }
-    if (!(usePx > 0) || (markN > 0 && Math.abs(usePx - markN) / markN > 0.01)) {
+    if (!(usePx > 0) || (!follows && markN > 0 && Math.abs(usePx - markN) / markN > 0.01)) {
       say(
         zh ? `价格要在标记 ${pxText(markN)} 的 1% 以内。` : `The price has to stay within 1% of the mark ${pxText(markN)}.`,
         true,
@@ -374,11 +379,11 @@ export function BemCoinDesk({
       ? zh
         ? "登录"
         : "Connect"
-      : snap?.mark === 0n && isSafe
+      : !follows && snap?.mark === 0n && isSafe
         ? zh
           ? "记第一笔标记"
           : "Post the first mark"
-        : !fresh && (snap?.mark ?? 0n) > 0n
+        : !follows && !fresh && (snap?.mark ?? 0n) > 0n
           ? zh
             ? "更新标记"
             : "Update the mark"
@@ -436,6 +441,7 @@ export function BemCoinDesk({
             {(
               [
                 { k: zh ? "标记" : "Mark", v: pxText(markN), tone: "text-up" },
+                { k: zh ? "现货" : "Spot", v: pxText(spotN), tone: "" },
                 { k: zh ? "最新" : "Last", v: pxText(dayLast), tone: "" },
                 {
                   k: zh ? "24小时变化" : "24h change",
@@ -465,10 +471,13 @@ export function BemCoinDesk({
             ))}
           </div>
           <div className="desk-px ml-auto text-right leading-tight xl:hidden">
-            <p className={`font-mono text-lg tabular-nums ${drift == null || drift >= 0 ? "text-up" : "text-sell"}`}>{pxText(markN > 0 ? markN : dayLast)}</p>
-            <p className={`font-mono text-[11px] tabular-nums ${drift == null ? "text-ink/45" : drift < 0 ? "text-sell" : "text-up"}`}>
-              {drift != null ? `${drift >= 0 ? "+" : ""}${(drift * 100).toFixed(2)}%` : "—"}
-            </p>
+            <p className={`font-mono text-lg tabular-nums ${drift == null || drift >= 0 ? "text-up" : "text-sell"}`}>{pxText(markN > 0 ? markN : spotN)}</p>
+            <p className="font-mono text-[11px] text-ink/55">{markN > 0 ? (zh ? "标记" : "Mark") : zh ? "现货" : "Spot"}</p>
+            {markN > 0 && spotN > 0 ? (
+              <p className="font-mono text-[11px] tabular-nums text-ink/70">
+                {zh ? "现货" : "Spot"} {pxText(spotN)}
+              </p>
+            ) : null}
           </div>
           <div className="w-full xl:hidden">
             <SpotStats
@@ -498,7 +507,16 @@ export function BemCoinDesk({
               frames={FRAMES.map(([id, zhLabel, enLabel]) => ({ id, label: zh ? zhLabel : enLabel }))}
               onPrice={(px) => {
                 setStyle("limit");
-                setPrice(pxText(px));
+                const band = markN > 0 ? Math.min(markN * 1.009, Math.max(markN * 0.991, px)) : px;
+                setPrice(pxText(band));
+                if (markN > 0 && Math.abs(px - markN) / markN > 0.01) {
+                  say(
+                    zh
+                      ? `图上是现货 ${pxText(px)}。合约只收标记附近 1% 的价，已改成 ${pxText(band)}。`
+                      : `The chart is the spot ${pxText(px)}. The contract only takes a price within 1% of the mark, so this is ${pxText(band)}.`,
+                    true,
+                  );
+                }
                 setPhone("ticket");
                 askTrade();
               }}
@@ -540,7 +558,8 @@ export function BemCoinDesk({
               account={account}
               onPrice={(px) => {
                 setStyle("limit");
-                setPrice(pxText(px));
+                const band = markN > 0 ? Math.min(markN * 1.009, Math.max(markN * 0.991, px)) : px;
+                setPrice(pxText(band));
               }}
             />
           </div>
@@ -599,9 +618,10 @@ export function BemCoinDesk({
             {style === "market" ? (
               <p className="hl-field font-mono text-sm">
                 <span className="shrink-0 text-[11px] text-ink/45">{zh ? "价格" : "Price"}</span>
-                <span className="ml-auto">
-                  {pxText(markN)}
-                  <span className="ml-2 text-[11px] text-ink/40">Mid</span>
+                <span className="ml-auto text-right">
+                  {pxText(follows && spotN > 0 ? spotN : markN)}
+                  <span className="ml-2 text-[11px] text-ink/40">{follows ? (zh ? "现货" : "Spot") : zh ? "标记" : "Mark"}</span>
+                  {spotN > 0 ? <span className="mt-0.5 block text-[11px] text-ink/55">{zh ? "现货" : "Spot"} {pxText(spotN)}</span> : null}
                 </span>
               </p>
             ) : (
@@ -656,19 +676,44 @@ export function BemCoinDesk({
               <span className="text-ink/45">{zh ? "费用" : "Fee"}</span>
               <span className="text-right">0.20% / 0.20%</span>
             </div>
-            {!fresh ? (
+            {!follows ? (
               <p className="text-xs text-ink/55">
-                {snap?.mark === 0n
-                  ? zh
-                    ? `${chainLabel} 还没有标记价。多签地址先记一笔，大家才能在这条链开仓。`
-                    : `${chainLabel} has no mark yet. The multisig posts it once, then anyone can open on this chain.`
-                  : zh
-                    ? `${chainLabel} 的标记超过 30 分钟。先点更新标记，再点买入或卖出。`
-                    : `${chainLabel} mark is older than 30 minutes. Update it, then buy or sell.`}
+                {zh
+                  ? "这一本要一点点追现货，所以按图上的价格开不了。多签换一本之后，开仓自己读池子近 10 分钟的价格。Gas Limit 填 3000000。"
+                  : "This book can only creep toward the spot, so the chart price will not open. After the multisig replaces it, an open reads the pool's 10-minute price itself. Set the gas limit to 3000000."}
               </p>
             ) : (
-              <p className="text-xs text-ink/45">{chainLabel} · {zh ? "币本位 · 保证金是 BEM" : "Coin margin · margin is BEM"}</p>
+              <p className="text-xs text-ink/45">
+                {zh ? "开仓按池子近 10 分钟的价格，不用再追。" : "An open uses the pool's 10-minute price. Nothing else to post."}
+              </p>
             )}
+            {!follows ? (
+              <button
+                type="button"
+                className="min-h-11 w-full border border-gold text-sm"
+                disabled={busy}
+                onClick={() => {
+                  if (!account) {
+                    (chain === "xlayer" ? connectXLayer() : connectBsc()).catch(() => say(zh ? "先连接钱包。" : "Connect a wallet first.", true));
+                    return;
+                  }
+                  setBusy(true);
+                  deployInverse(chain)
+                    .then((addr) => {
+                      setRev((n) => n + 1);
+                      say(
+                        zh
+                          ? `已换上 ${addr}。把这行发我，写进页面后别人用的才是这一本。`
+                          : `Replaced ${addr}. Send me this line so everyone else uses it.`,
+                      );
+                    })
+                    .catch(fail)
+                    .finally(() => setBusy(false));
+                }}
+              >
+                {zh ? `换成跟着现货的${chainLabel}账本` : `Replace the ${chainLabel} book`}
+              </button>
+            ) : null}
             <button type="button" className={`min-h-11 w-full text-sm ${intent === "short" && fresh && !reduceOnly ? "hl-sell" : "hl-buy"}`} disabled={busy} onClick={submit}>
               {action}
             </button>

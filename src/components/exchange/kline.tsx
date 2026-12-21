@@ -417,6 +417,11 @@ export function Kline({
       hi = Math.max(hi, extra);
     }
   }
+  const lastClose = rows[rows.length - 1]?.c ?? 0;
+  if (mark > 0 && lastClose > 0 && mark <= lastClose * 1.3 && mark >= lastClose / 1.3) {
+    lo = Math.min(lo, mark);
+    hi = Math.max(hi, mark);
+  }
   const pad = Math.max(hi - lo, hi * 0.002) * 0.08;
   lo -= pad;
   hi += pad;
@@ -1024,14 +1029,14 @@ export function Kline({
           ) : null}
           <rect
             x={VB_W - PAD.r + 2}
-            y={y(mark > 0 ? mark : last.c) - 8}
+            y={Math.min(PAD.t + PRICE_H - 16, Math.max(PAD.t, y(mark > 0 ? mark : last.c) - 8))}
             width={PAD.r - 4}
             height={16}
             fill={upLast ? UP : DOWN}
           />
           <text
             x={VB_W - 6}
-            y={y(mark > 0 ? mark : last.c) + 4}
+            y={Math.min(PAD.t + PRICE_H - 4, Math.max(PAD.t + 12, y(mark > 0 ? mark : last.c) + 4))}
             textAnchor="end"
             fill="var(--color-paper)"
             fontSize="11"

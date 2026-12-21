@@ -1,7 +1,9 @@
 import {
   createPublicClient,
+  encodeAbiParameters,
   encodeFunctionData,
   formatUnits,
+  hashTypedData,
   http,
   parseAbi,
   parseUnits,
@@ -9,20 +11,28 @@ import {
 } from "viem";
 import { BSC, BSC_SAFE, connectBsc } from "@/lib/bsc";
 import { XLAYER, XLAYER_SAFE } from "@/lib/chain-marks";
+import { CREATE_CALL, createCallData, createdAddress } from "@/lib/create-call";
+import { INVERSE_BYTECODE } from "@/lib/inverse-bytecode";
 import { OKB } from "@/lib/okb";
 import { TAPE_BEM } from "@/lib/tape-pool";
 import { connectXLayer } from "@/lib/xlayer";
-import { getProvider } from "@/lib/wallet";
+import { ensureProvider, getProvider } from "@/lib/wallet";
 
 export type CoinChain = "bsc" | "xlayer";
 
 const PINNED = {
-  bsc: "0x9B3398EFE2Ed7EaFE584f2cca54Eb338028FA6BB",
+  bsc: "0x2653F1a63B6257994Ad2aEBcAd790A227707804f",
   xlayer: "0xF79b3DF60542C7e61bdfF5fEEE6B061075DeAcc9",
+} as const;
+
+export const OLD_INVERSE = {
+  bsc: "0x9B3398EFE2Ed7EaFE584f2cca54Eb338028FA6BB",
+  xlayer: "0xb1d133fE29255EB4Ac9B05d647d49cd7F05ff631",
 } as const;
 
 const abi = parseAbi([
   "function coinBook() view returns (bool)",
+  "function edition() view returns (uint8)",
   "function mark() view returns (uint256)",
   "function markedAt() view returns (uint256)",
   "function nextQuote() view returns (uint256)",
@@ -82,6 +92,7 @@ export type CoinSnap = {
   deal: CoinDeal | null;
   quotes: CoinQuote[];
   risky: CoinDeal[];
+  follows: boolean;
 };
 
 const BOOK = {
@@ -108,6 +119,10 @@ export function inverseSafe(chain: CoinChain): string {
 }
 
 export function inverseAddress(chain: CoinChain): string {
+  if (typeof localStorage !== "undefined") {
+    const saved = localStorage.getItem(`tapeliquid-inverse-${chain}`);
+    if (saved && /^0x[0-9a-fA-F]{40}$/.test(saved) && saved.toLowerCase() !== OLD_INVERSE.xlayer.toLowerCase()) return saved;
+  }
   return PINNED[chain];
 }
 
@@ -171,7 +186,7 @@ function needBook(chain: CoinChain): Hex {
 export async function pushInverse(chain: CoinChain, from: string, price: string) {
   const book = needBook(chain);
   const data = encodeFunctionData({ abi, functionName: "push", args: [pxOf(price)] });
-  await send(chain, from, book, data, 120_000n);
+  await send(chain, from, book, data, 220_000n);
 }
 
 export async function openInverse(chain: CoinChain, from: string, long: boolean, margin: string, lev: number, price: string) {
@@ -184,7 +199,7 @@ export async function openInverse(chain: CoinChain, from: string, long: boolean,
     functionName: "open",
     args: [long, amount, lev, pxOf(price)],
   });
-  await send(chain, from, book, data, 280_000n);
+  await send(chain, from, book, data, 500_000n);
 }
 
 export async function cancelInverse(chain: CoinChain, from: string, id: bigint) {
@@ -198,17 +213,17 @@ export async function takeInverse(chain: CoinChain, from: string, id: bigint, ma
   if (!Number.isInteger(lev) || lev < 1 || lev > 20) throw new Error("lev");
   await approve(chain, from, book, amount);
   const data = encodeFunctionData({ abi, functionName: "take", args: [id, amount, lev] });
-  await send(chain, from, book, data, 320_000n);
+  await send(chain, from, book, data, 560_000n);
 }
 
 export async function closeInverse(chain: CoinChain, from: string, id: bigint) {
   const data = encodeFunctionData({ abi, functionName: "close", args: [id] });
-  await send(chain, from, needBook(chain), data, 220_000n);
+  await send(chain, from, needBook(chain), data, 400_000n);
 }
 
 export async function liquidateInverse(chain: CoinChain, from: string, id: bigint) {
   const data = encodeFunctionData({ abi, functionName: "liquidate", args: [id] });
-  await send(chain, from, needBook(chain), data, 240_000n);
+  await send(chain, from, needBook(chain), data, 420_000n);
 }
 
 function asQuote(id: bigint, row: readonly [string, boolean, bigint, number, bigint, boolean]): CoinQuote | null {
@@ -302,7 +317,129 @@ export async function readInverse(chain: CoinChain, account: string | null): Pro
     deal,
     quotes,
     risky: deals.filter((row) => row.longBad || row.shortBad),
+    follows: await c
+      .readContract({ address: book as Hex, abi, functionName: "edition" })
+      .then((edition) => Number(edition) >= 2)
+      .catch(() => false),
   };
+}
+
+const ZERO = "0x0000000000000000000000000000000000000000" as Hex;
+const safeAbi = parseAbi([
+  "function getOwners() view returns (address[])",
+  "function nonce() view returns (uint256)",
+  "function getTransactionHash(address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,uint256 baseGas,uint256 gasPrice,address gasToken,address refundReceiver,uint256 _nonce) view returns (bytes32)",
+  "function execTransaction(address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,uint256 baseGas,uint256 gasPrice,address gasToken,address refundReceiver,bytes signatures) payable returns (bool)",
+]);
+
+function safeOf(chain: CoinChain) {
+  return chain === "bsc"
+    ? { chainId: 56, safe: BSC_SAFE, token: BSC.bem, pool: "0x3098D7A051045000d68eC0360753A40C8cABEa31" as Hex, bridge: ZERO }
+    : {
+        chainId: 196,
+        safe: XLAYER_SAFE,
+        token: TAPE_BEM,
+        pool: "0x2CcF8aa17F5DF9Fb5D51C9de12135a913fF29f7A" as Hex,
+        bridge: "0xe3BE6A0137f1b0602Fc1a4841686f43B340a5082" as Hex,
+      };
+}
+
+export async function deployInverse(chain: CoinChain): Promise<string> {
+  const spec = safeOf(chain);
+  if (chain === "bsc") await connectBsc();
+  else await connectXLayer();
+  const eth = await ensureProvider();
+  const from = (await eth.request({ method: "eth_accounts" })) as string[];
+  const who = from[0];
+  if (!who) throw new Error("nowallet");
+  const args = encodeAbiParameters(
+    [{ type: "address" }, { type: "address" }, { type: "uint8" }, { type: "address" }, { type: "address" }],
+    [spec.token, spec.safe, 8, spec.pool, spec.bridge],
+  );
+  const init = `${INVERSE_BYTECODE}${args.slice(2)}` as Hex;
+  const inner = createCallData(init);
+  const owners = (await clientOf(chain).readContract({ address: spec.safe, abi: safeAbi, functionName: "getOwners" })).map((row) => row.toLowerCase());
+  let hash: Hex;
+  if (who.toLowerCase() === spec.safe.toLowerCase()) {
+    hash = await send(chain, who, CREATE_CALL, inner, 3_000_000n);
+  } else {
+    if (!owners.includes(who.toLowerCase())) throw new Error("leader");
+    const nonce = await clientOf(chain).readContract({ address: spec.safe, abi: safeAbi, functionName: "nonce" });
+    const typed = hashTypedData({
+      domain: { chainId: spec.chainId, verifyingContract: spec.safe },
+      types: {
+        SafeTx: [
+          { name: "to", type: "address" },
+          { name: "value", type: "uint256" },
+          { name: "data", type: "bytes" },
+          { name: "operation", type: "uint8" },
+          { name: "safeTxGas", type: "uint256" },
+          { name: "baseGas", type: "uint256" },
+          { name: "gasPrice", type: "uint256" },
+          { name: "gasToken", type: "address" },
+          { name: "refundReceiver", type: "address" },
+          { name: "nonce", type: "uint256" },
+        ],
+      },
+      primaryType: "SafeTx",
+      message: { to: CREATE_CALL, value: 0n, data: inner, operation: 0, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO, nonce },
+    });
+    const onchain = await clientOf(chain).readContract({
+      address: spec.safe,
+      abi: safeAbi,
+      functionName: "getTransactionHash",
+      args: [CREATE_CALL, 0n, inner, 0, 0n, 0n, 0n, ZERO, ZERO, nonce],
+    });
+    if (onchain.toLowerCase() !== typed.toLowerCase()) throw new Error("revert");
+    const storeKey = `tapeliquid-inverse-safe-${chain}-${nonce}-${typed}`;
+    const bag = JSON.parse(localStorage.getItem(storeKey) || "{}") as Record<string, string>;
+    if (!bag[who.toLowerCase()]) {
+      const signed = (await eth.request({
+        method: "eth_signTypedData_v4",
+        params: [who, JSON.stringify({
+          types: {
+            EIP712Domain: [
+              { name: "chainId", type: "uint256" },
+              { name: "verifyingContract", type: "address" },
+            ],
+            SafeTx: [
+              { name: "to", type: "address" },
+              { name: "value", type: "uint256" },
+              { name: "data", type: "bytes" },
+              { name: "operation", type: "uint8" },
+              { name: "safeTxGas", type: "uint256" },
+              { name: "baseGas", type: "uint256" },
+              { name: "gasPrice", type: "uint256" },
+              { name: "gasToken", type: "address" },
+              { name: "refundReceiver", type: "address" },
+              { name: "nonce", type: "uint256" },
+            ],
+          },
+          domain: { chainId: spec.chainId, verifyingContract: spec.safe },
+          primaryType: "SafeTx",
+          message: { to: CREATE_CALL, value: "0", data: inner, operation: 0, safeTxGas: "0", baseGas: "0", gasPrice: "0", gasToken: ZERO, refundReceiver: ZERO, nonce: nonce.toString() },
+        })],
+      })) as string;
+      const hex = (signed.startsWith("0x") ? signed : `0x${signed}`).toLowerCase();
+      const v = Number.parseInt(hex.slice(-2), 16);
+      bag[who.toLowerCase()] = `${hex.slice(0, 130)}${(v < 27 ? v + 27 : v).toString(16).padStart(2, "0")}`;
+      localStorage.setItem(storeKey, JSON.stringify(bag));
+    }
+    const ready = owners.filter((owner) => bag[owner]);
+    if (ready.length < 2) throw new Error("second");
+    const signatures = `0x${owners.filter((owner) => bag[owner]).sort().map((owner) => bag[owner].slice(2)).join("")}` as Hex;
+    const exec = encodeFunctionData({
+      abi: safeAbi,
+      functionName: "execTransaction",
+      args: [CREATE_CALL, 0n, inner, 0, 0n, 0n, 0n, ZERO, ZERO, signatures],
+    });
+    hash = await send(chain, who, spec.safe, exec, 3_000_000n);
+  }
+  const receipt = await clientOf(chain).waitForTransactionReceipt({ hash, timeout: 180_000 });
+  if (receipt.status !== "success") throw new Error("revert");
+  const landed = createdAddress(receipt.logs);
+  localStorage.setItem(`tapeliquid-inverse-${chain}`, landed);
+  return landed;
 }
 
 export function bemText(amount: bigint, digits = 4): string {

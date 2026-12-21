@@ -19,7 +19,7 @@ import { TAPE_TOKEN } from "@/lib/tape-pool";
 import { UP_POOL } from "@/lib/up-official";
 import { TAI_POOL } from "@/lib/tai-official";
 import { TAI_BOOK } from "@/lib/tai-ship";
-import { inverseAddress } from "@/lib/bem-inverse";
+import { inverseAddress, OLD_INVERSE } from "@/lib/bem-inverse";
 import { TAPE_BEM } from "@/lib/tape-pool";
 import { useExchange } from "@/lib/exchange-store";
 import { xClient } from "@/lib/xlayer";
@@ -56,8 +56,10 @@ type Row = {
 };
 
 const ROWS: Row[] = [
-  { id: "bsc-bem-coin", chain: 56, what: "币本位", token: BSC.bem, symbol: "BEM", spender: inverseAddress("bsc") as Hex, who: "BEM 币本位", amount: true },
+  { id: "bsc-bem-coin", chain: 56, what: "币本位", token: BSC.bem, symbol: "BEM", spender: "0x2653F1a63B6257994Ad2aEBcAd790A227707804f", who: "BEM 币本位", amount: true },
+  { id: "bsc-bem-coin-old", chain: 56, what: "币本位", token: BSC.bem, symbol: "BEM", spender: OLD_INVERSE.bsc, who: "旧 BEM 币本位", amount: true },
   { id: "x-bem-coin", chain: 196, what: "币本位", token: TAPE_BEM, symbol: "BEM", spender: inverseAddress("xlayer") as Hex, who: "BEM 币本位", amount: true },
+  { id: "x-bem-coin-dead", chain: 196, what: "币本位", token: TAPE_BEM, symbol: "BEM", spender: OLD_INVERSE.xlayer, who: "作废的 X Layer 币本位", amount: true },
   { id: "bsc-usdt-spot", chain: 56, what: "现货", token: BSC.usdt, symbol: "USDT", spender: BSC.router, who: "现货路由" },
   { id: "bsc-bem-spot", chain: 56, what: "现货", token: BSC.bem, symbol: "BEM", spender: BSC.router, who: "现货路由" },
   { id: "bsc-bem-bnb", chain: 56, what: "现货", token: BSC.bem, symbol: "BEM", spender: BSC.router, who: "BEM/BNB" },
