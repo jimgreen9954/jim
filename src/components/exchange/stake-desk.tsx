@@ -195,7 +195,7 @@ export function StakeDesk() {
         .catch(() => undefined);
       readTapeMine(account)
         .then((row) => {
-          if (!dead) setOwned(row.seats);
+          if (!dead) setOwned(row.seats.filter((seat) => seat.held));
         })
         .catch(() => undefined);
       readTerm(account)
@@ -1048,7 +1048,7 @@ export function StakeDesk() {
                 >
                   <span>
                     #{row.id} · {Number(row.gates).toLocaleString("en-US")} {zh ? "门" : "gates"} ·{" "}
-                    {row.on ? (zh ? "挖矿中" : "Mining") : zh ? "未开工" : "Not open"}
+                    {row.yours ? (zh ? "挖矿中" : "Mining") : zh ? "未开工" : "Not open"}
                   </span>
                 </button>
               </li>

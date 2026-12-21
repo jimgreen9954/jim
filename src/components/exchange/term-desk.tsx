@@ -23,6 +23,8 @@ import {
   usdOf,
   withdrawTerm,
   openTerm,
+  OLD_XLAYER_TERM,
+  oldBemSupply,
   type TermChain,
   type TermLoan,
   type TermPool,
@@ -42,7 +44,7 @@ function failText(err: unknown, zh: boolean): string {
   if (code === "dry") return zh ? "池子里现在没有这么多可借的。" : "The pool does not have that much to lend.";
   if (code === "price") return zh ? "先记账。钱包会按顺序弹出。" : "Tap Post. The wallet opens once for each price.";
   if (code === "stale") return zh ? "价格已超过 30 分钟。再点一次记账。" : "The price is older than 30 minutes. Tap Post once more.";
-  if (code === "wait") return zh ? "现在没有可以记的。大约 10 分钟后再点一次。" : "Nothing can be posted. Try again in about 10 minutes.";
+  if (code === "wait") return zh ? "这一下还不能记。X Layer 隔 1 分钟，BSC 隔 10 分钟。" : "Nothing can be posted yet. X Layer waits 1 minute. BSC waits 10.";
   if (code === "ltv") return zh ? "超过抵押品价值的 50%。" : "That is over 50% of the collateral.";
   if (code === "min") return zh ? "单笔至少借 10 美元。" : "A loan has to be at least $10.";
   if (code === "same") return zh ? "抵押和借出不能是同一枚。" : "Collateral and debt cannot be the same asset.";
@@ -197,7 +199,9 @@ export function TermDesk({ zh, account }: { zh: boolean; account: string | null 
             <li>{zh ? "基础年化：USDT、USDT0 是 8%，BNB、OKB 是 12%，BEM、UP、TAPE、FAB 是 18%。期限越长乘 1、1.05、1.10、1.20、1.35、1.50、1.65、1.80。逾期再乘 2。" : "Base APR: USDT and USDT0 8%, BNB and OKB 12%, BEM, UP, TAPE and FAB 18%. Longer terms multiply by 1, 1.05, 1.10, 1.20, 1.35, 1.50, 1.65, 1.80. Overdue doubles that."}</li>
             <li>{zh ? "新开最多借到抵押品的 50%，单笔至少 10 美元。负债率过 75%，别人可以代还，并多拿走大约 5% 的抵押。同一枚不能既抵押又借出。一个人最多 16 笔。" : "New loans stop at 50% of collateral, and at least $10. Above 75%, someone may repay and take about 5% extra collateral. One asset cannot be both sides. Sixteen open loans at most."}</li>
             <li>{zh ? "利息的 10% 记成这条链多签的存款份额，90% 留给存款人。本金不另收费。别人还没还的利息还不在可取余额里。已经借出的本金，现金不够时取不出。" : "Ten percent of interest is credited to that chain's multisig. Lenders keep 90%. Principal is not charged. Unpaid interest is not withdrawable until a repayment or a liquidation. Borrowed principal cannot be withdrawn while cash is short."}</li>
-            <li>{zh ? "价格每 10 分钟最多动 0.5%。页面只有一个记账按钮，会把现在能动的价格按顺序发出。合约仍要连续三次贴近现货，才能新借或平仓。超过 30 分钟没记，这两件事停下。还款和加抵押不受影响。稳定币记成 1 美元。直接转进合约的取不回。" : "A posted price moves at most 0.5% every 10 minutes. One Post button sends every price that can move now. The contract still needs three posts near the spot before a new loan or a liquidation. After 30 minutes those two pause. Repayment and added collateral do not. Stables post at $1. A raw transfer into the contract is lost."}</li>
+            <li>{chain === "xlayer"
+              ? (zh ? "第一次记账记下现货。至少隔 1 分钟再记一次，两次相差不超过 2% 才能新借，也能按 75% 平仓。同一笔交易里拉盘记不了价。超过 30 分钟这两件事停下。BEM、TAPE、FAB 要等 OKB 记好。稳定币记成 1 美元。直接转进合约的取不回。" : "The first post records the spot. A second post at least one minute later, within 2%, opens a new loan and a 75% liquidation. One transaction cannot move the pool and post the price. After 30 minutes those two pause. BEM, TAPE and FAB wait until OKB is ready. Stables post at $1. A raw transfer into the contract is lost.")
+              : (zh ? "这一本仍是每 10 分钟最多动 0.5%。要连续三次贴近现货才能新借或按 75% 平仓。超过 30 分钟这两件事停下。稳定币记成 1 美元。直接转进合约的取不回。" : "This book still moves a price at most 0.5% every 10 minutes. Three posts near the spot are required before a new loan or a 75% liquidation. After 30 minutes those two pause. Stables post at $1. A raw transfer into the contract is lost.")}</li>
           </ul>
         </details>
         {snap?.address ? <p className="mt-2 break-all font-mono text-xs text-ink/80">{snap.address}</p> : null}
@@ -420,8 +424,51 @@ export function TermDesk({ zh, account }: { zh: boolean; account: string | null 
           })}
         </ul>
       </article>
+      <OldBem zh={zh} account={account} />
       {note ? <p className={`text-xs ${bad ? "text-sell" : "text-ink/70"}`}>{note}</p> : null}
     </section>
+  );
+}
+
+function OldBem({ zh, account }: { zh: boolean; account: string | null }) {
+  const [supply, setSupply] = useState<bigint | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    let dead = false;
+    oldBemSupply(account)
+      .then((row) => {
+        if (!dead) setSupply(row);
+      })
+      .catch(() => {
+        if (!dead) setSupply(null);
+      });
+    return () => {
+      dead = true;
+    };
+  }, [account, busy]);
+  if (supply == null || supply <= 0n) return null;
+  return (
+    <article className="border border-gold bg-card px-3 py-3">
+      <p className="text-sm text-ink">{zh ? `旧账还可领 ${termText(supply, 8)} BEM` : `${termText(supply, 8)} BEM can still be claimed from the old book`}</p>
+      <p className="mt-1 break-all font-mono text-[11px] text-ink/45">{OLD_XLAYER_TERM}</p>
+      <button
+        type="button"
+        disabled={busy}
+        className="mt-2 min-h-11 bg-ink px-4 text-sm text-paper disabled:opacity-40"
+        onClick={() => {
+          setBusy(true);
+          setNote(zh ? "请等待钱包弹出再确认。" : "Wait for the wallet, then confirm.");
+          void withdrawTerm("xlayer", 2, termPlain(supply, 8), OLD_XLAYER_TERM)
+            .then(() => setNote(zh ? "已领取。" : "Claimed."))
+            .catch((err: unknown) => setNote(failText(err, zh)))
+            .finally(() => setBusy(false));
+        }}
+      >
+        {zh ? "领取旧账 BEM" : "Claim the old BEM"}
+      </button>
+      {note ? <p className="mt-2 text-xs text-ink/70">{note}</p> : null}
+    </article>
   );
 }
 
@@ -439,7 +486,13 @@ function postLine(chain: TermChain, pools: TermPool[], now: number, zh: boolean)
     return zh ? `${names} 还要等前面的价格可用。` : `${names} still waits on an earlier price.`;
   }
   if (rows.every((row) => state(row.id) === "ready")) return zh ? "价格都还可用。" : "Every price is still usable.";
-  return zh ? "这一轮还不能记。大约 10 分钟后再点一次。" : "Nothing can move yet. Try again in about 10 minutes.";
+  return zh
+    ? chain === "xlayer"
+      ? "这一轮还不能记。大约 1 分钟后再点一次。"
+      : "这一轮还不能记。大约 10 分钟后再点一次。"
+    : chain === "xlayer"
+      ? "Nothing can move yet. Try again in about 1 minute."
+      : "Nothing can move yet. Try again in about 10 minutes.";
 }
 
 function poolBalance(pool: TermPool | undefined, decimals: number): string {

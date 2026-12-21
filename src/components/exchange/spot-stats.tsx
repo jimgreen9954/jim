@@ -47,7 +47,9 @@ export function dayVolume(rows: { t?: number; v?: number }[]): number | null {
   let sum = 0;
   let seen = false;
   for (const row of rows) {
-    if (row.t != null && row.t < cut) continue;
+    const raw = row.t ?? 0;
+    const sec = raw > 1e12 ? raw / 1000 : raw;
+    if (raw > 0 && sec < cut) continue;
     const v = row.v ?? 0;
     if (!(v > 0)) continue;
     sum += v;

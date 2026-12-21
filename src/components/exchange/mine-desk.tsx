@@ -12,6 +12,7 @@ import {
 } from "@/lib/pod";
 import {
   claimTape,
+  openTape,
   readTapeMine,
   TAPE,
   TAPE_BOOK,
@@ -56,6 +57,7 @@ export function MineDesk() {
   const [sheet, setSheet] = useState<"claim" | "stake" | "ash" | "bid" | "copy" | "lend" | "term">("claim");
   const [networkOpen, setNetworkOpen] = useState(false);
   const [picked, setPicked] = useState<Record<string, boolean>>({});
+  const [startPick, setStartPick] = useState<Record<string, boolean>>({});
   const [shares, setShares] = useState<ShareSeat[]>([]);
   const [shareTick, setShareTick] = useState(0);
 
@@ -175,12 +177,13 @@ export function MineDesk() {
   }, [account, sheet, shareTick]);
 
   const pendingBem = miners.reduce((sum, row) => sum + row.pending, 0n);
-  const pendingTape = tape?.seats.reduce((sum, row) => sum + (row.on ? row.pending : 0n), 0n) ?? 0n;
-  const liveSeats = (tape?.seats ?? []).filter((row) => row.on && row.pending > 0n);
+  const pendingTape = tape?.seats.reduce((sum, row) => sum + (row.yours ? row.pending : 0n), 0n) ?? 0n;
+  const liveSeats = (tape?.seats ?? []).filter((row) => row.yours && row.pending > 0n);
+  const idleSeats = (tape?.seats ?? []).filter((row) => row.held && !row.yours);
   const shareRows = shares.filter((seat) => !liveSeats.some((row) => row.id === seat.id));
   const chosen = liveSeats.filter((row) => picked[row.id] !== false);
   const myWeight =
-    tape?.seats.reduce((sum, row) => sum + (row.on ? BigInt(row.gates) : 0n), 0n) ?? 0n;
+    tape?.seats.reduce((sum, row) => sum + (row.yours ? BigInt(row.gates) : 0n), 0n) ?? 0n;
   const shareWeight = shareRows.reduce((sum, row) => sum + row.shares, 0n);
   const myHash = myWeight + shareWeight;
   const myShare = tape && tape.weight > 0n ? (tape.daily * myHash) / tape.weight : 0n;
@@ -662,7 +665,9 @@ export function MineDesk() {
                 </div>
               </div>
               <p className="px-4 pt-2 text-xs leading-5 text-ink/50">
-                {zh ? "整张电路和拆开的算力在这一张名单。勾选整张，一次签名。算力按笔签。" : "Whole circuits and split hashrate are on this list. Select whole circuits and sign once. Shares sign per circuit."}
+                {zh
+                  ? "整张电路和拆开的算力在这一张名单。别人转来的电路不会接着挖，要在下面开工。勾选后一次点开工，每张仍要在钱包里签一次。"
+                  : "Whole circuits and split hashrate are on this list. A circuit someone sent you does not keep mining. Start it below. Each start is its own signature."}
               </p>
               <dl className="mt-3 grid grid-cols-3 border-y border-gold/25">
                 <Cell
@@ -722,6 +727,105 @@ export function MineDesk() {
                 ) : null}
               </div>
               <ul className="mx-4 mt-2 max-h-72 overflow-auto border border-gold/30">
+                {idleSeats.length > 0 ? (
+                  <li className="flex items-center justify-between gap-3 border-b border-gold/30 px-2 py-2 text-xs text-ink/55">
+                    <span>{zh ? `${idleSeats.length} 张未开工` : `${idleSeats.length} not started`}</span>
+                    <span className="flex gap-3">
+                      <button
+                        type="button"
+                        className="underline"
+                        onClick={() => {
+                          const allOn = idleSeats.every((row) => startPick[row.id]);
+                          setStartPick(Object.fromEntries(idleSeats.map((row) => [row.id, !allOn])));
+                        }}
+                      >
+                        {idleSeats.every((row) => startPick[row.id]) ? (zh ? "取消全选" : "Clear") : zh ? "全选" : "All"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || !account || !idleSeats.some((row) => startPick[row.id])}
+                        className="underline disabled:opacity-40"
+                        onClick={() => {
+                          const ids = idleSeats.filter((row) => startPick[row.id]).map((row) => row.id);
+                          if (!account || ids.length === 0) return;
+                          setBusy(true);
+                          void (async () => {
+                            let done = 0;
+                            try {
+                              for (const id of ids) {
+                                say(zh ? `开工 ${done + 1}/${ids.length} · #${id}，在钱包里确认。` : `Start ${done + 1}/${ids.length} · #${id}. Confirm in the wallet.`);
+                                await openTape(account, BigInt(id));
+                                done += 1;
+                              }
+                              say(zh ? `已开工 ${done} 张。权重从这几笔开始算。` : `${done} started. Weight counts from these transactions.`);
+                              setStartPick({});
+                              readTapeMine(account).then((next) => setTape(next)).catch(() => undefined);
+                            } catch (error) {
+                              const message = error instanceof Error ? error.message : "";
+                              say(
+                                /rejected|denied|4001/i.test(message)
+                                  ? zh
+                                    ? done ? `你取消了。已开工 ${done} 张。` : "你取消了。"
+                                    : done ? `You cancelled. ${done} started.` : "You cancelled."
+                                  : zh
+                                    ? done ? `停住了。已开工 ${done} 张。` : "没有开工。确认这张还在这个钱包。"
+                                    : done ? `Stopped. ${done} started.` : "It did not start. Check that this wallet still holds it.",
+                                true,
+                              );
+                            } finally {
+                              setBusy(false);
+                            }
+                          })();
+                        }}
+                      >
+                        {zh ? "开工所选" : "Start selected"}
+                      </button>
+                    </span>
+                  </li>
+                ) : null}
+                {idleSeats.map((row) => (
+                  <li key={`idle-${row.id}`} className="flex items-center justify-between gap-3 border-t border-gold/30 px-2 py-2">
+                    <label className="flex min-w-0 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(startPick[row.id])}
+                        onChange={() => setStartPick((prev) => ({ ...prev, [row.id]: !prev[row.id] }))}
+                      />
+                      <span className="min-w-0">
+                        <span className="block font-mono text-sm">
+                          #{row.id} · {Number(row.gates).toLocaleString("en-US")} H
+                        </span>
+                        <span className="text-[11px] text-ink/45">{zh ? "未开工 · 不计权重" : "Not started · no weight"}</span>
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={busy || !account}
+                      className="min-h-8 px-1 text-xs text-ink/55 underline disabled:opacity-40"
+                      onClick={() => {
+                        if (!account) return;
+                        setBusy(true);
+                        openTape(account, BigInt(row.id))
+                          .then(() => {
+                            say(zh ? `#${row.id} 已开工。` : `#${row.id} is mining.`);
+                            readTapeMine(account).then((next) => setTape(next)).catch(() => undefined);
+                          })
+                          .catch((error) => {
+                            const message = error instanceof Error ? error.message : "";
+                            say(
+                              /rejected|denied|4001/i.test(message)
+                                ? zh ? "你取消了。" : "You cancelled."
+                                : zh ? "没有开工。确认这张还在这个钱包。" : "It did not start.",
+                              true,
+                            );
+                          })
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      {zh ? "开工" : "Start"}
+                    </button>
+                  </li>
+                ))}
                 {liveSeats.map((row) => {
                   const on = picked[row.id] !== false;
                   return (
@@ -807,7 +911,7 @@ export function MineDesk() {
                     </div>
                   </li>
                 ))}
-                {account && tape?.scanOk && liveSeats.length === 0 && shareRows.length === 0 ? (
+                {account && tape?.scanOk && liveSeats.length === 0 && shareRows.length === 0 && idleSeats.length === 0 ? (
                   <li className="px-2 py-3 text-sm text-ink/60">
                     {zh
                       ? "这个地址没有已经开工、还带着待领的矿机。"

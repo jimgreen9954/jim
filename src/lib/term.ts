@@ -108,9 +108,11 @@ function storageKey(chain: TermChain) {
 }
 
 const TERM_BOOK: Record<TermChain, Hex> = {
-  xlayer: "0x0b545E7589A46c9BA6e922C183C681b6EEaeeB9f",
+  xlayer: "0xdecd48dae74c03d59c24dc3644b4765e509ac8cb",
   bsc: "0x0e8C5Dc56BeB4b0D1209d9F5CbEc91BBa95764A4",
 };
+
+export const OLD_XLAYER_TERM = "0x0b545E7589A46c9BA6e922C183C681b6EEaeeB9f" as Hex;
 
 export function termAddress(chain: TermChain): Hex | null {
   return TERM_BOOK[chain];
@@ -307,7 +309,7 @@ export async function readTerm(chain: TermChain, account: string | null): Promis
       read<number>(chain, book, "count"),
       read<number>(chain, book, "edition"),
     ]);
-    if (safe.toLowerCase() !== BOOK[chain].safe.toLowerCase() || Number(count) !== assets.length || Number(edition) !== 2) mismatch = true;
+    if (safe.toLowerCase() !== BOOK[chain].safe.toLowerCase() || Number(count) !== assets.length || Number(edition) !== (chain === "xlayer" ? 3 : 2)) mismatch = true;
     const tokens = await Promise.all(
       assets.filter((asset) => !asset.native).map(async (asset) => {
         const token = await read<string>(chain, book, "tokenOf", [asset.id]);
@@ -600,12 +602,12 @@ export function sharesFor(want: bigint, have: bigint, total: bigint, assets: big
   return shareAmt;
 }
 
-export async function withdrawTerm(chain: TermChain, id: number, amount: string) {
+export async function withdrawTerm(chain: TermChain, id: number, amount: string, bookOverride?: Hex) {
   const asset = termAsset(chain, id);
   const qty = units(amount, asset.decimals);
   if (qty <= 0n) throw new Error("amount");
   const from = await signer(chain);
-  const book = need(chain);
+  const book = bookOverride ?? need(chain);
   const [acct, pool] = await Promise.all([
     read<readonly [bigint, bigint, bigint]>(chain, book, "account", [id, from as Hex]),
     read<readonly [bigint, bigint, bigint, bigint, bigint, number, boolean]>(chain, book, "pool", [id]),
@@ -613,6 +615,12 @@ export async function withdrawTerm(chain: TermChain, id: number, amount: string)
   const shareAmt = sharesFor(qty, acct[2], pool[2], pool[0] + pool[1], pool[0]);
   if (shareAmt === 0n) throw new Error("idle");
   await wait(chain, await send(from, book, encodeFunctionData({ abi, functionName: "withdraw", args: [id, shareAmt] })));
+}
+
+export async function oldBemSupply(account: string | null): Promise<bigint> {
+  if (!account) return 0n;
+  const row = await read<readonly [bigint, bigint, bigint]>("xlayer", OLD_XLAYER_TERM, "account", [2, account as Hex]);
+  return row[0];
 }
 
 export async function openTerm(chain: TermChain, coll: number, debt: number, term: number, collText: string, debtText: string) {
@@ -794,6 +802,10 @@ export function freshAt(pool: TermPool | undefined, now: number): boolean {
 
 const POST_GAP = 10 * 60;
 
+function postGap(chain: TermChain): number {
+  return chain === "xlayer" ? 60 : POST_GAP;
+}
+
 export function postNeed(chain: TermChain, id: number): number | null {
   if (chain === "bsc" && id === 3) return 2;
   if (chain === "xlayer" && (id === 2 || id === 3 || id === 4)) return id === 2 ? 1 : 2;
@@ -805,19 +817,21 @@ export function postState(chain: TermChain, id: number, pools: TermPool[], now: 
   if (freshAt(pool, now)) return "ready";
   const need = postNeed(chain, id);
   if (need != null && !freshAt(pools.find((row) => row.id === need), now)) return "dep";
-  if (pool && pool.at > 0 && now < pool.at + POST_GAP) return "wait";
+  if (pool && pool.at > 0 && now < pool.at + postGap(chain)) return "wait";
   return "due";
 }
 
 export async function pokeDueTerm(chain: TermChain, ids: number[]): Promise<string[]> {
   const posted: string[] = [];
-  for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
+  const ordered = [...new Set(ids)].sort((a, b) => a - b);
+  for (const id of ordered) {
     const snap = await readTerm(chain, null);
-    if (postState(chain, id, snap.pools, Math.floor(Date.now() / 1000)) !== "due") continue;
+    const now = Math.floor(Date.now() / 1000);
+    if (postState(chain, id, snap.pools, now) !== "due") continue;
     await pokeTerm(chain, id);
     posted.push(termAsset(chain, id).symbol);
   }
-  if (!posted.length) throw new Error("wait");
+  if (posted.length === 0) throw new Error("wait");
   return posted;
 }
 

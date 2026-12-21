@@ -1701,6 +1701,19 @@ export function RealPerp({
                             }),
                             /* @__PURE__ */ jsxs("button", {
                               type: "button",
+                              onClick: () => choose("xlayer", "tape"),
+                              className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
+                              children: [
+                                /* @__PURE__ */ jsx(CoinMark, { id: "tape", className: "size-5" }),
+                                /* @__PURE__ */ jsx("span", { className: "mr-auto", children: "TAPE-USDT0" }),
+                                /* @__PURE__ */ jsxs("span", {
+                                  className: "text-[11px] text-ink/50",
+                                  children: ["X Layer", " · ", lang === "zh" ? "永续" : "Perp"],
+                                }),
+                              ],
+                            }),
+                            /* @__PURE__ */ jsxs("button", {
+                              type: "button",
                               onClick: () => choose("bsc", "tai"),
                               className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
                               children: [
@@ -1709,6 +1722,32 @@ export function RealPerp({
                                 /* @__PURE__ */ jsxs("span", {
                                   className: "text-[11px] text-ink/50",
                                   children: ["BSC", " · ", lang === "zh" ? "永续" : "Perp"],
+                                }),
+                              ],
+                            }),
+                            /* @__PURE__ */ jsxs("button", {
+                              type: "button",
+                              onClick: () => choose("bsc", "up"),
+                              className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
+                              children: [
+                                /* @__PURE__ */ jsx(CoinMark, { id: "up", className: "size-5" }),
+                                /* @__PURE__ */ jsx("span", { className: "mr-auto", children: "UP-USDT" }),
+                                /* @__PURE__ */ jsxs("span", {
+                                  className: "text-[11px] text-ink/50",
+                                  children: ["BSC", " · ", lang === "zh" ? "永续" : "Perp"],
+                                }),
+                              ],
+                            }),
+                            /* @__PURE__ */ jsxs("button", {
+                              type: "button",
+                              onClick: () => choose("xlayer", "fab"),
+                              className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
+                              children: [
+                                /* @__PURE__ */ jsx(CoinMark, { id: "fab", className: "size-5" }),
+                                /* @__PURE__ */ jsx("span", { className: "mr-auto", children: "FAB-USDT0" }),
+                                /* @__PURE__ */ jsxs("span", {
+                                  className: "text-[11px] text-ink/50",
+                                  children: ["X Layer", " · ", lang === "zh" ? "永续" : "Perp"],
                                 }),
                               ],
                             }),
@@ -1774,38 +1813,6 @@ export function RealPerp({
                               type: "button",
                               onClick: () => {
                                 setMarkets(false);
-                                onJump?.({ kind: "pancake", pair: "fab" });
-                              },
-                              className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
-                              children: [
-                                /* @__PURE__ */ jsx(CoinMark, { id: "fab", className: "size-5" }),
-                                /* @__PURE__ */ jsx("span", { className: "mr-auto", children: "FAB/BEM" }),
-                                /* @__PURE__ */ jsx("span", {
-                                  className: "text-[11px] text-ink/50",
-                                  children: lang === "zh" ? "X Layer · 现货" : "X Layer · Spot",
-                                }),
-                              ],
-                            }),
-                            /* @__PURE__ */ jsxs("button", {
-                              type: "button",
-                              onClick: () => {
-                                setMarkets(false);
-                                onJump?.({ kind: "pancake", pair: "upbem" });
-                              },
-                              className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
-                              children: [
-                                /* @__PURE__ */ jsx(CoinMark, { id: "up", className: "size-5" }),
-                                /* @__PURE__ */ jsx("span", { className: "mr-auto", children: "UP/BEM" }),
-                                /* @__PURE__ */ jsx("span", {
-                                  className: "text-[11px] text-ink/50",
-                                  children: lang === "zh" ? "BSC · 现货" : "BSC · Spot",
-                                }),
-                              ],
-                            }),
-                            /* @__PURE__ */ jsxs("button", {
-                              type: "button",
-                              onClick: () => {
-                                setMarkets(false);
                                 onJump?.({ kind: "pancake", pair: "taiusdt" });
                               },
                               className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
@@ -1831,6 +1838,38 @@ export function RealPerp({
                                 /* @__PURE__ */ jsx("span", {
                                   className: "text-[11px] text-ink/50",
                                   children: lang === "zh" ? "BSC · 现货" : "BSC · Spot",
+                                }),
+                              ],
+                            }),
+                            /* @__PURE__ */ jsxs("button", {
+                              type: "button",
+                              onClick: () => {
+                                setMarkets(false);
+                                onJump?.({ kind: "pancake", pair: "upbem" });
+                              },
+                              className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
+                              children: [
+                                /* @__PURE__ */ jsx(CoinMark, { id: "up", className: "size-5" }),
+                                /* @__PURE__ */ jsx("span", { className: "mr-auto", children: "UP/BEM" }),
+                                /* @__PURE__ */ jsx("span", {
+                                  className: "text-[11px] text-ink/50",
+                                  children: lang === "zh" ? "BSC · 现货" : "BSC · Spot",
+                                }),
+                              ],
+                            }),
+                            /* @__PURE__ */ jsxs("button", {
+                              type: "button",
+                              onClick: () => {
+                                setMarkets(false);
+                                onJump?.({ kind: "pancake", pair: "fab" });
+                              },
+                              className: "flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-foil/70",
+                              children: [
+                                /* @__PURE__ */ jsx(CoinMark, { id: "fab", className: "size-5" }),
+                                /* @__PURE__ */ jsx("span", { className: "mr-auto", children: "FAB/BEM" }),
+                                /* @__PURE__ */ jsx("span", {
+                                  className: "text-[11px] text-ink/50",
+                                  children: lang === "zh" ? "X Layer · 现货" : "X Layer · Spot",
                                 }),
                               ],
                             }),

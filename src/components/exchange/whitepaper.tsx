@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BSC_REBATE, BTC_COIN_BOOK, ETH_COIN_BOOK, FAB_COIN_BOOK, KNOWN_XPERP, PREV_XPERP, TAPE_COIN_BOOK, UP_COIN_BOOK, ZEC_COIN_BOOK } from "@/lib/perp";
+import { BSC_REBATE, BTC_COIN_BOOK, ETH_COIN_BOOK, FAB_COIN_BOOK, KNOWN_XPERP, TAPE_COIN_BOOK, UP_COIN_BOOK, ZEC_COIN_BOOK } from "@/lib/perp";
 import { BSC, BSC_SAFE, FEE_TO, XLAYER_SAFE } from "@/lib/bsc";
 import { BSC_VAULT, XLAYER_VAULT } from "@/lib/chain-marks";
 import { LOCKED_REBATE } from "@/lib/seal-rebate";
@@ -38,7 +38,7 @@ const zhBody: Section[] = [
  "UP 只在 BSC，走 tapeup.io 官方池 0xDf40529fa3E797c992272e27B811E59E5f1827Ae。这个池是代理，实现由 tapeup.io 更换。",
  "TAI 现货走内盘池 0x0B68BF3a5af7538F0013F79a3fe0427D3e231B08，代币是 0x60A764cc6d9242f272C5605BCF036Fc6A3F2EFbe。买入 50% 马上到账，50% 按 14 天释放，不会过期。卖出不受这条例限制。页面只授这一笔要用的数量给这个池。红包任务里的买入，立刻到账的一半进做任务的钱包，未释放的一半留在红包合约上。",
  "官方 TAPE 池 0x58eaD5b41Cfd3627791D439402dd65571c286484：编号 0 付出 BEM，编号 1 付出 OKB，没有 USDT0。换成 USDT0 要先拿到 OKB 再换。兑换前对不上收到的币就不上链。手续费进 0x823b9F6A93Ac44Ce5A469823A336c15b6117054D，不是多签。源码不在本仓库。旧池 0x96dA5acDf8Fb8d3A6Ab742871CEA6167694a8641 不再新加，到期才能取。",
- "工房订单簿按张卖电路，卖方实收 99.8%。日产能价是估算，没开工不是到账。",
+ "工房订单簿按张卖电路，卖方实收 99.8%。日产能价是估算，没开工不是到账。电路转给别人之后，新主人要在挖矿页重新开工，可以单张或全选。合约没有批量开工，每张签一次。开工时，转出前还没领的 TAPE 打给上一任。",
  ],
  },
  {
@@ -49,14 +49,13 @@ const zhBody: Section[] = [
  "比特币、ETH、ZEC 和 BSC 的 BEM 是 50 倍。UP、TAPE、FAB、TAI 按这一笔保证金：10 美元及以内 50 倍，100 美元及以内 20 倍，超过 100 美元 5 倍。自己的挂单自己不能吃。",
  "BSC 的 BEM、比特币、ETH、ZEC 读各自池子约 10 分钟均价。X Layer 的 BEM 用两口池的 10 分钟均价，现价和均价差过约 3% 不能新开，也不能强平。UP、TAPE、FAB、TAI 每 30 秒最多走动约 0.5%，再取 10 分钟均价，差过约 1% 只能平仓。谁都能调 sync()，只记价。仓位已经安全时，记价会清掉强平记录。",
  "全体可开名义取多签上限和保险金 × 20 里较小的。UP、TAPE、FAB、TAI 的保险金以各自账本 insurance() 为准。TAI 账本 0x0a87B939F1AeE6cf1a788be92A1EF67c200DC6E4 现在有 20 USDT 保险金，因此全体可开名义是 400，多签上限仍是 3000。调低立即生效，调高要等 1 天。一个人一个方向最多是上限的五分之一。开仓只扣签名人自己的 USDT。授权页把 USDT 授给这一本。",
- `旧 TapeMark 0xb4B2ee90D10ECfC7ed36A58e96e03074fA8731Eb 只挂在已停用的 ${PREV_XPERP}。那一本没有未平仓，也没有未撤挂单。`,
  ],
  },
  {
  h: "借贷和期贷",
  ps: [
  "借贷最多借到抵押的 50%，新借至少 10 美元。欠款超过抵押的 75% 可以代还，并多拿约 5%。利息的 10% 记成多签的存款份额。X Layer 的 TAPE 和 BEM 在价格没跟上时不能存、取、借。页面先记一次价，没跟上就等约 30 秒再记。",
- "期贷利率写死，按整天，不是日历月。利息按整点、按剩余本金计，逾期按两倍。页面只留一颗记账：点一次，现在能记的按顺序弹出钱包。合约仍要连续三次、每次隔 10 分钟，并且和池子价相差不超过 2%，才能新借。超过 30 分钟不能新借，也不能按 75% 强平。价格过期时，负债超过抵押的 90% 才能强平，而且没有奖励。",
+ "X Layer 期贷是 0xdecd48dae74c03d59c24dc3644b4765e509ac8cb。第一次记账记下现货，至少隔 1 分钟再记一次，两次相差不超过 2% 才能新借。BEM、TAPE、FAB 要等 OKB 先记好。旧账 0x0b545E7589A46c9BA6e922C183C681b6EEaeeB9f 只领取已存的 BEM。BSC 仍是 0x0e8C5Dc56BeB4b0D1209d9F5CbEc91BBa95764A4，每 10 分钟最多动 0.5%。",
  "旧池只留取出、解锁和还款。直接转进合约的取不回。",
  ],
  },
@@ -109,7 +108,7 @@ const en: Section[] = [
  "UP spot is only on BSC, through the tapeup.io pool 0xDf40529fa3E797c992272e27B811E59E5f1827Ae. That pool is a proxy. tapeup.io can change the implementation.",
  "TAI spot uses the inner pool 0x0B68BF3a5af7538F0013F79a3fe0427D3e231B08. The token is 0x60A764cc6d9242f272C5605BCF036Fc6A3F2EFbe. A buy fills 50% now and vests 50% over 14 days. It does not expire. A sell is not on that schedule. The page approves only the amount of that trade to this pool. A red-packet buy pays the instant half to the trader. The vesting half stays on the packet.",
  "Official TAPE pool 0x58eaD5b41Cfd3627791D439402dd65571c286484: index 0 pays BEM, index 1 pays OKB. It does not pay USDT0. A sale into USDT0 takes OKB first, then converts it. The page does not send a swap whose received asset does not match. The fee goes to 0x823b9F6A93Ac44Ce5A469823A336c15b6117054D, not the multisig. Its source is not in this repository. The earlier pool 0x96dA5acDf8Fb8d3A6Ab742871CEA6167694a8641 takes no new deposit.",
- "The workshop book sells a circuit whole. The seller receives 99.8%. A day-price is an estimate, not a receipt.",
+ "The workshop book sells a circuit whole. The seller receives 99.8%. A day-price is an estimate, not a receipt. After a circuit is transferred, the new owner starts it again on the mining page, one at a time or all selected. The contract has no batch start, so each one is signed. TAPE not yet claimed goes to the previous owner when it starts.",
  ],
  },
  {
@@ -120,14 +119,13 @@ const en: Section[] = [
  "Bitcoin, ETH, ZEC and BSC BEM are 50×. UP, TAPE, FAB and TAI follow the margin of that call: 50× at 10 dollars and under, 20× at 100 dollars and under, 5× above 100. An order cannot fill itself.",
  "BSC BEM, Bitcoin, ETH and ZEC read about a 10-minute pool average. X Layer BEM averages two pools for 10 minutes. A gap past about 3% blocks a new open and a liquidation. UP, TAPE, FAB and TAI move at most about 0.5% every 30 seconds, then take a 10-minute average. A gap past about 1% blocks a new open and a liquidation. Anyone can call sync(). It only records a price. A safe position clears its liquidation mark.",
  "Open notional is the smaller of the multisig cap and insurance × 20. UP, TAPE, FAB and TAI insurance is whatever that book's insurance() returns. The TAI book 0x0a87B939F1AeE6cf1a788be92A1EF67c200DC6E4 now holds 20 USDT of insurance, so open notional is 400. The multisig cap is still 3000. A cut applies now. A raise waits one day. One address on one side stops at one fifth of the cap. An open pulls only the signer's own USDT. The allow page grants USDT to this book.",
- `The old TapeMark 0xb4B2ee90D10ECfC7ed36A58e96e03074fA8731Eb is used only by the retired book ${PREV_XPERP}. That book has no open position and no open order.`,
  ],
  },
  {
  h: "Lending and term loans",
  ps: [
  "A loan stops at 50% of collateral. A new borrow is at least 10 dollars. Above 75%, someone may repay and take about 5% extra collateral. Ten percent of interest is credited to that chain's multisig. On X Layer, TAPE and BEM cannot be supplied, withdrawn or borrowed while the price has not caught up. The page posts one sample first. If it is still stale, wait about 30 seconds and post again.",
- "Term rates are fixed, in exact days. Interest ticks on the hour, on the remaining principal, and doubles after the due hour. The page has one Post button. One tap sends every price that can move now, and the wallet opens in order. The contract still wants three posts, 10 minutes apart, within 2% of the pool, before a new loan. After 30 minutes a new loan stops, and so does a liquidation at 75%. When the price is stale, a loan can be closed only if debt is over 90% of collateral, and there is no bonus.",
+ "The X Layer term book is 0xdecd48dae74c03d59c24dc3644b4765e509ac8cb. The first post records the spot. A second post at least one minute later, within 2%, opens a new loan. BEM, TAPE and FAB wait until OKB is posted. The old book 0x0b545E7589A46c9BA6e922C183C681b6EEaeeB9f only pays out BEM already deposited. BSC stays 0x0e8C5Dc56BeB4b0D1209d9F5CbEc91BBa95764A4 and moves at most 0.5% every 10 minutes.",
  "An old pool only withdraws, unlocks and repays. A raw transfer is lost.",
  ],
  },
@@ -169,7 +167,7 @@ const specZh = [
  ["晶圆与电路锁仓", "半年、一年、三年、四年、五年。同页可锁 X Layer TAPE 和 BEM，三个月到三年，到期取本金。锁 TAPE 领 BEM，锁 BEM 领 TAPE。奖励同页充入，没有最低额，按 365 天、按锁仓占比分。已记给本人的只有本人能领。未分出的只有充值地址能退"],
  ["一张流片", "18,000 NAND，或 30,000 LATCH。更大写不进链"],
  ["电路何时在", "回执成功就在链上。页面名单稍后才显示"],
- ["电路现货", "按张。卖方实收 99.8%。日产能价是估算，没开工不是到账"],
+ ["电路现货", "按张。卖方实收 99.8%。日产能价是估算。转出后要重新开工，可单张或全选，每张签一次。未领的 TAPE 打给上一任"],
  [
  "Circuit Punk 合成卡",
  "先在 nft.tapeliquid.net 确定。再去 app.tapeliquid.net 交易。每月领一次，次月 7 天内，先到先得。铜片 0.16/0.14，银盖 0.12/0.10，金线 0.08/0.06，极紫外 0.06/0.04，仿极紫外 0.08",
@@ -199,10 +197,7 @@ const specEn = [
  ["Wafer and circuit lock", "6 months, 1 year, 3 years, 4 years, 5 years. The same page locks X Layer TAPE and BEM for 3 months to 3 years. Principal waits. Locked TAPE earns BEM. Locked BEM earns TAPE. Rewards are added on that page, with no minimum, and vest over 365 days by stake share. A booked reward can be claimed only by that wallet. Only the funding wallet can take back what has not started"],
  ["One tape-out", "18,000 NAND, or 30,000 LATCH. Larger than that does not fit"],
  ["When the circuit exists", "On chain when the receipt succeeds. The page list shows it later"],
- [
- "Circuit spot",
- "Sold whole. The seller receives 99.8 percent. The day price is an estimate, not a receipt",
- ],
+ ["Circuit spot", "Sold whole. The seller receives 99.8 percent. The day price is an estimate. A transfer needs a new start, one or all selected, each signed. Unclaimed TAPE goes to the previous owner"],
  [
  "Circuit Punk card",
  "Confirm at nft.tapeliquid.net first, then trade at app.tapeliquid.net. Claim once a month, within the first 7 days, first come first served. Copper 0.16/0.14, silver 0.12/0.10, gold 0.08/0.06, EUV 0.06/0.04, faux 0.08",
@@ -241,7 +236,6 @@ const nowZh = [
  ["X Layer BEM 币本位", "0xF79b3DF60542C7e61bdfF5fEEE6B061075DeAcc9。保证金是 BEM，保险金不能提取。授权页可填数量，或改成 0。"],
  ["X Layer TAPE", `${TAPE_COIN_BOOK}，标记 0x6a813faacf11bcbdcb0c13f83a19ba68dd7d85a7`],
  ["X Layer FAB", `${FAB_COIN_BOOK}，标记 0xa6e9f2d6e69ed49c038d120f7c407321951a495b`],
- ["已停用 X Layer BEM", PREV_XPERP],
  ["BSC 跟单", BSC_VAULT],
  ["X Layer 跟单", XLAYER_VAULT],
  ["BSC 借贷 BNB", "0xE81441A86Ef21EBbB48d7aB6F4882781d37275E7"],
@@ -250,12 +244,11 @@ const nowZh = [
  ["X Layer 借贷 TAPE", "0xd37B08cA41B86F020b63b98126A5Bdd2e92d7Db9"],
  ["X Layer 借贷 BEM", "0x31022B88215D1731C70f3b6eb96bc21764dE83e3"],
  ["BSC 期贷", "0x0e8C5Dc56BeB4b0D1209d9F5CbEc91BBa95764A4"],
- ["X Layer 期贷", "0x0b545E7589A46c9BA6e922C183C681b6EEaeeB9f"],
+ ["X Layer 期贷", "0xdecd48dae74c03d59c24dc3644b4765e509ac8cb，旧账 0x0b545E7589A46c9BA6e922C183C681b6EEaeeB9f 只领取"],
  ["BSC 返佣", LOCKED_REBATE.bsc],
  ["X Layer 返佣", LOCKED_REBATE.xlayer],
  ["红包章", RED_STAMP],
  ["不要授权", "0xC5A63E4c37c23F97558673731196abC30FBFa659"],
- ["还不能签", "TAPE 跨链"],
 ];
 
 const nowEn = [
@@ -286,7 +279,6 @@ const nowEn = [
  ["X Layer BEM coin margin", "0xF79b3DF60542C7e61bdfF5fEEE6B061075DeAcc9. Margin is BEM. Insurance cannot be withdrawn. The allow page sets an amount, or zero."],
  ["X Layer TAPE", `${TAPE_COIN_BOOK}, mark 0x6a813faacf11bcbdcb0c13f83a19ba68dd7d85a7`],
  ["X Layer FAB", `${FAB_COIN_BOOK}, mark 0xa6e9f2d6e69ed49c038d120f7c407321951a495b`],
- ["Retired X Layer BEM", PREV_XPERP],
  ["BSC copy vault", BSC_VAULT],
  ["X Layer copy vault", XLAYER_VAULT],
  ["BSC lend BNB", "0xE81441A86Ef21EBbB48d7aB6F4882781d37275E7"],
@@ -295,12 +287,11 @@ const nowEn = [
  ["X Layer lend TAPE", "0xd37B08cA41B86F020b63b98126A5Bdd2e92d7Db9"],
  ["X Layer lend BEM", "0x31022B88215D1731C70f3b6eb96bc21764dE83e3"],
  ["BSC term book", "0x0e8C5Dc56BeB4b0D1209d9F5CbEc91BBa95764A4"],
- ["X Layer term book", "0x0b545E7589A46c9BA6e922C183C681b6EEaeeB9f"],
+ ["X Layer term book", "0xdecd48dae74c03d59c24dc3644b4765e509ac8cb. Old book 0x0b545E7589A46c9BA6e922C183C681b6EEaeeB9f only pays out a deposit"],
  ["BSC rebate", LOCKED_REBATE.bsc],
  ["X Layer rebate", LOCKED_REBATE.xlayer],
  ["Red-packet stamp", RED_STAMP],
  ["Do not approve", "0xC5A63E4c37c23F97558673731196abC30FBFa659"],
- ["Not signable yet", "A TAPE bridge"],
 ];
 export function Whitepaper() {
  const lang = useExchange((s) => s.lang);

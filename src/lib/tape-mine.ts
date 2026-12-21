@@ -53,6 +53,10 @@ export type TapeSeat = {
   on: boolean;
   pending: bigint;
   share: string;
+  /** This wallet holds the circuit NFT. */
+  held: boolean;
+  /** This wallet is the seat that is actually mining. */
+  yours: boolean;
 };
 
 export type TapeBoard = {
@@ -184,7 +188,7 @@ export type TapeWire = {
   stakedWeight: string;
   scanOk: boolean;
   scanning: boolean;
-  seats: { id: string; gates: string; on: boolean; pending: string; share: string }[];
+  seats: { id: string; gates: string; on: boolean; pending: string; share: string; held?: boolean; yours?: boolean }[];
 };
 
 function asAccount(input: { account?: string } | undefined) {
@@ -235,7 +239,12 @@ function boardFrom(wire: TapeWire): TapeBoard {
     stakedWeight: BigInt(wire.stakedWeight ?? "0"),
     scanOk: wire.scanOk,
     scanning: wire.scanning,
-    seats: wire.seats.map((row) => ({ ...row, pending: BigInt(row.pending) })),
+    seats: wire.seats.map((row) => ({
+      ...row,
+      pending: BigInt(row.pending),
+      held: row.held === true,
+      yours: row.yours === true,
+    })),
   };
 }
 
@@ -432,6 +441,7 @@ async function loadTapeMine(account: string | null, onHead?: (board: TapeBoard) 
   let stakedWeight = 0n;
   let missed = 0;
   const mineIds: number[] = [];
+  const heldIds = new Set<number>();
   const openIds: number[] = [];
   const stakedOn = new Set<number>();
   let scanOk = true;
@@ -460,6 +470,7 @@ async function loadTapeMine(account: string | null, onHead?: (board: TapeBoard) 
           stakedOn.add(ids[i]);
         }
       }
+      if (mine && ownerAddr && ownerAddr.toLowerCase() === mine) heldIds.add(ids[i]);
       if (mine && ((ownerAddr && ownerAddr.toLowerCase() === mine) || seatOwner === mine)) mineIds.push(ids[i]);
     }
     if (missed > Math.max(8, Math.floor(ids.length / 20))) throw new Error("scan");
@@ -489,8 +500,10 @@ async function loadTapeMine(account: string | null, onHead?: (board: TapeBoard) 
       const gates = infoRow[3];
       if (typeof gates !== "bigint") continue;
       const on = Boolean(seatRow[3]);
-      const share = on && weight > 0n ? (daily * gates) / weight : 0n;
-      seats.push({ id: String(mineIds[i]), gates: gates.toString(), on, pending: pendingAmt, share: tapeText(share) });
+      const held = heldIds.has(mineIds[i]);
+      const yours = on && seatOwner === mine;
+      const share = yours && weight > 0n ? (daily * gates) / weight : 0n;
+      seats.push({ id: String(mineIds[i]), gates: gates.toString(), on, pending: pendingAmt, share: tapeText(share), held, yours });
     }
   } catch {
     scanOk = false;

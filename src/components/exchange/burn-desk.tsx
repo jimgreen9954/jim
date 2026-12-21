@@ -59,7 +59,7 @@ export function BurnDesk() {
       readTapeMine(account)
         .then((row) => {
           if (!dead) {
-            setOwned(row.seats);
+            setOwned(row.seats.filter((seat) => seat.held));
             setHeld((prev) => ({ ...prev, tape: row.balance }));
           }
         })
@@ -87,7 +87,7 @@ export function BurnDesk() {
   };
   const nandGone = (kind?.nandBurn ?? 0n) + (board?.nand ?? 0n);
   const latchGone = (kind?.latchBurn ?? 0n) + (board?.latch ?? 0n);
-  const live = owned.filter((row) => picked.includes(row.id) && row.on).length;
+  const live = owned.filter((row) => picked.includes(row.id) && row.yours).length;
 
   return (
     <section className="grid items-start gap-4 lg:grid-cols-2">
@@ -206,7 +206,7 @@ export function BurnDesk() {
                   >
                     <span>
                       #{row.id} · {Number(row.gates).toLocaleString("en-US")} {zh ? "门" : "gates"}{" "}
-                      · {row.on ? (zh ? "挖矿中" : "Mining") : zh ? "未开工" : "Off"}
+                      · {row.yours ? (zh ? "挖矿中" : "Mining") : zh ? "未开工" : "Off"}
                     </span>
                     <input
                       type="checkbox"

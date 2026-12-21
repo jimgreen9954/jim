@@ -126,9 +126,6 @@ export function DeskHome({
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState<"all" | "perp" | "spot">("spot");
   const [lp, setLp] = useState(wantLp);
-  const [account, setAccount] = useState<string | null>(currentAccount());
-
-  useEffect(() => onAccount(setAccount), []);
 
   useEffect(() => {
     const onHome = (event: Event) => {
@@ -246,18 +243,18 @@ export function DeskHome({
       ) : null}
       {pool ? (
         <PoolSpot
-          pair={view.kind === "tape" ? (view.pair ?? "usdt") : "usdt"}
-          onPair={(next) => {
-            const picked: DeskView = { kind: "tape", market: 0, pair: next };
-            held = picked;
-            setView(picked);
-          }}
-          onMarkets={() => {
-            setSheet("spot");
-            setOpen(true);
-          }}
-          onOtc={() => setView({ kind: "otc", market: 0 })}
-          onJump={pick}
+            pair={view.kind === "tape" ? (view.pair ?? "usdt") : "usdt"}
+            onPair={(next) => {
+              const picked: DeskView = { kind: "tape", market: 0, pair: next };
+              held = picked;
+              setView(picked);
+            }}
+            onMarkets={() => {
+              setSheet("spot");
+              setOpen(true);
+            }}
+            onOtc={() => setView({ kind: "otc", market: 0 })}
+            onJump={pick}
         />
       ) : null}
       {book ? (

@@ -95,7 +95,7 @@ export type TapeWire = {
   stakedWeight: string;
   scanOk: boolean;
   scanning: boolean;
-  seats: { id: string; gates: string; on: boolean; pending: string; share: string }[];
+  seats: { id: string; gates: string; on: boolean; pending: string; share: string; held?: boolean; yours?: boolean }[];
 };
 
 const cache = new Map<string, { at: number; body: TapeWire }>();
@@ -361,6 +361,7 @@ export async function loadTapeSeats(account: string | null): Promise<TapeWire> {
     { address: CIRCUITS, abi: circuitAbi, functionName: "circuitInfo" as const, args: [BigInt(id)] as const },
     { address: MINE, abi: mineAbi, functionName: "pendingOf" as const, args: [BigInt(id)] as const },
     { address: MINE, abi: mineAbi, functionName: "seat" as const, args: [BigInt(id)] as const },
+    { address: CIRCUITS, abi: circuitAbi, functionName: "ownerOf" as const, args: [BigInt(id)] as const },
   ]);
   const detail: { status: string; result?: unknown }[] = [];
   for (let i = 0; i < detailCalls.length; i += 180) {
@@ -369,9 +370,10 @@ export async function loadTapeSeats(account: string | null): Promise<TapeWire> {
   }
   const seats: TapeWire["seats"] = [];
   for (let i = 0; i < mineIds.length; i += 1) {
-    const info = detail[i * 3];
-    const pending = detail[i * 3 + 1];
-    const seat = detail[i * 3 + 2];
+    const info = detail[i * 4];
+    const pending = detail[i * 4 + 1];
+    const seat = detail[i * 4 + 2];
+    const owner = detail[i * 4 + 3];
     const infoRow = info?.status === "success" && Array.isArray(info.result) ? info.result : null;
     const pendingAmt = pending?.status === "success" && typeof pending.result === "bigint" ? pending.result : null;
     const seatRow = seat?.status === "success" && Array.isArray(seat.result) ? seat.result : null;
@@ -379,8 +381,12 @@ export async function loadTapeSeats(account: string | null): Promise<TapeWire> {
     const gates = infoRow[3];
     if (typeof gates !== "bigint") continue;
     const on = Boolean(seatRow[3]);
-    const share = on && row.weight > 0n ? (row.daily * gates) / row.weight : 0n;
-    seats.push({ id: String(mineIds[i]), gates: gates.toString(), on, pending: pendingAmt.toString(), share: text(share) });
+    const seatOwner = typeof seatRow[0] === "string" ? seatRow[0].toLowerCase() : "";
+    const ownerAddr = owner?.status === "success" && typeof owner.result === "string" ? owner.result.toLowerCase() : "";
+    const held = Boolean(who && ownerAddr === who);
+    const yours = Boolean(on && who && seatOwner === who);
+    const share = yours && row.weight > 0n ? (row.daily * gates) / row.weight : 0n;
+    seats.push({ id: String(mineIds[i]), gates: gates.toString(), on, pending: pendingAmt.toString(), share: text(share), held, yours });
   }
   seats.sort((a, b) => Number(a.on) - Number(b.on) || Number(b.id) - Number(a.id));
   const body = pack(row, found.open, seats, true, false, found);

@@ -1,6 +1,7 @@
 import { createPublicClient, formatUnits, http, parseAbiItem, type Hex } from "viem";
 import type { Candle, CandleFrame } from "@/lib/bem-ohlcv";
 import { quoteOkb } from "@/lib/okb";
+import { geckoDayVolume } from "@/lib/spot-ohlcv";
 
 const POOL = "0x58eaD5b41Cfd3627791D439402dd65571c286484" as const;
 const OPEN_BLOCK = 73721116n;
@@ -293,6 +294,8 @@ export async function readOpenBook(): Promise<OpenBook> {
     }
     if (shownPx > 0 && tapeAmt > 0) shown.push({ t: row.t, quote: row.quote, tapeIn: row.tapeIn, tape: tapeAmt, usd: shownPx, tx: row.tx, sender: row.sender ?? "" });
   }
+  const listed = await geckoDayVolume("x-layer", POOL).catch(() => null);
+  if (listed != null && listed > 0) volume = listed;
   return {
     price,
     change: open > 0 && price > 0 ? (price - open) / open : 0,

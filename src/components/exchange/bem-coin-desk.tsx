@@ -25,6 +25,7 @@ import {
 import { connectXLayer } from "@/lib/xlayer";
 import { xCap } from "@/lib/okb";
 import { TAPE_BEM } from "@/lib/tape-pool";
+import { deskPool, geckoDayVolume } from "@/lib/spot-ohlcv";
 
 const LEVS = [1, 2, 5, 10, 20];
 const FRAMES = [
@@ -99,6 +100,7 @@ export function BemCoinDesk({
   const [armClose, setArmClose] = useState("");
   const [spot, setSpot] = useState(0);
   const [supply, setSupply] = useState<number | null>(null);
+  const [vol24, setVol24] = useState<number | null>(null);
   const pairBtn = useRef<HTMLButtonElement>(null);
   const chainLabel = chain === "xlayer" ? "X Layer" : "BSC";
   const safe = inverseSafe(chain).toLowerCase();
@@ -167,15 +169,39 @@ export function BemCoinDesk({
   useEffect(() => {
     let dead = false;
     const pull = chain === "xlayer" ? pullXBem : pullBem;
-    pull(frame)
-      .then((rows) => {
-        if (!dead) setBars(rows);
-      })
-      .catch(() => undefined);
+    const load = () => {
+      pull(frame)
+        .then((rows) => {
+          if (!dead) setBars(rows);
+        })
+        .catch(() => undefined);
+    };
+    load();
+    const id = window.setInterval(load, 20_000);
     return () => {
       dead = true;
+      window.clearInterval(id);
     };
   }, [chain, frame]);
+
+  useEffect(() => {
+    let dead = false;
+    const pool = deskPool(chain === "xlayer" ? "bemokb" : "bem");
+    if (!pool) return;
+    const load = () => {
+      geckoDayVolume(pool.network, pool.pool)
+        .then((n) => {
+          if (!dead) setVol24(n);
+        })
+        .catch(() => undefined);
+    };
+    load();
+    const id = window.setInterval(load, 20_000);
+    return () => {
+      dead = true;
+      window.clearInterval(id);
+    };
+  }, [chain]);
 
   useEffect(() => {
     let dead = false;
@@ -425,7 +451,7 @@ export function BemCoinDesk({
                 },
                 {
                   k: zh ? "24小时成交量" : "24h volume",
-                  v: vol > 0 ? vol.toLocaleString("en-US", { maximumFractionDigits: 0 }) : "—",
+                  v: (vol24 != null ? vol24 : vol) > 0 ? (vol24 != null ? vol24 : vol).toLocaleString("en-US", { maximumFractionDigits: 0 }) : "—",
                   tone: "",
                 },
                 { k: zh ? "保险金" : "Insurance", v: snap ? `${bemText(snap.insurance)} BEM` : "—", tone: "" },
@@ -448,7 +474,7 @@ export function BemCoinDesk({
             <SpotStats
               zh={zh}
               cap={supply != null && (markN > 0 || dayLast > 0 || spot > 0) ? supply * (markN > 0 ? markN : dayLast > 0 ? dayLast : spot) : null}
-              vol={bars.length ? vol : null}
+              vol={vol24 != null ? vol24 : bars.length ? vol : null}
               capUnit="USDT"
               volUnit="USDT"
             />

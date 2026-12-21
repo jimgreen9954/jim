@@ -52,6 +52,7 @@ import { TaiRelease, TaiSpotNotice } from "@/components/exchange/tai-notice";
 import { tradeStepText } from "@/lib/trade-step";
 import { STOCK_KEYS, STOCKS, type StockKey } from "@/lib/stocks";
 import { getCoinCandles, getSpotCandles, getTaiCandles } from "@/lib/candles";
+import { deskPool, geckoDayVolume } from "@/lib/spot-ohlcv";
 import type { Candle } from "@/lib/bem-ohlcv";
 import type { SpotFrame } from "@/lib/spot-ohlcv";
 import {
@@ -216,6 +217,7 @@ export function SpotDesk({
   const [taiLive, setTaiLive] = useState(false);
   const [frame, setFrame] = useState<SpotFrame>("1h");
   const [bars, setBars] = useState<Candle[]>([]);
+  const [vol24, setVol24] = useState<number | null>(null);
   const [supply, setSupply] = useState<number | null>(null);
   const [lane, setLane] = useState<"trade" | "lp">(openLp ? "lp" : "trade");
   const [phone, setPhone] = useState<PhonePane>(wantedPane());
@@ -381,49 +383,70 @@ export function SpotDesk({
 
   useEffect(() => {
     let dead = false;
-    if (pair === "upbnb" || pair === "upbem" || pair === "upusdt") {
-      getCoinCandles({ data: { coin: "up", frame } })
-        .then((rows) => {
-          if (!dead) setBars(rows);
-        })
-        .catch(() => undefined);
-      return () => {
-        dead = true;
-      };
-    }
-    if (pair === "fab") {
-      getCoinCandles({ data: { coin: "fab", frame } })
-        .then((rows) => {
-          if (!dead) setBars(rows);
-        })
-        .catch(() => {
-          if (!dead) setBars([]);
-        });
-      return () => {
-        dead = true;
-      };
-    }
-    if (isTai(pair)) {
-      getTaiCandles({ data: { pair: pair === "taibem" ? "bem" : "usdt", frame } })
-        .then((rows) => {
-          if (!dead && rows.length) setBars(rows);
-        })
-        .catch(() => undefined);
-      return () => {
-        dead = true;
-      };
-    }
-    if (pair === "bembnb" || pair === "bemokb") {
-      setBars([]);
+    const pool = deskPool(pair);
+    if (!pool) {
+      setVol24(null);
       return;
     }
-    getSpotCandles({ data: { pair, frame } })
-      .then((rows) => {
-        if (!dead) setBars(rows);
-      })
-      .catch(() => undefined);
+    const load = () => {
+      geckoDayVolume(pool.network, pool.pool)
+        .then((n) => {
+          if (!dead) setVol24(n);
+        })
+        .catch(() => undefined);
+    };
+    load();
+    const id = window.setInterval(load, 20_000);
     return () => {
       dead = true;
+      window.clearInterval(id);
+    };
+  }, [pair]);
+
+  useEffect(() => {
+    let dead = false;
+    const load = () => {
+      if (pair === "upbnb" || pair === "upbem" || pair === "upusdt") {
+        getCoinCandles({ data: { coin: "up", frame } })
+          .then((rows) => {
+            if (!dead) setBars(rows);
+          })
+          .catch(() => undefined);
+        return;
+      }
+      if (pair === "fab") {
+        getCoinCandles({ data: { coin: "fab", frame } })
+          .then((rows) => {
+            if (!dead) setBars(rows);
+          })
+          .catch(() => {
+            if (!dead) setBars([]);
+          });
+        return;
+      }
+      if (isTai(pair)) {
+        getTaiCandles({ data: { pair: pair === "taibem" ? "bem" : "usdt", frame } })
+          .then((rows) => {
+            if (!dead && rows.length) setBars(rows);
+          })
+          .catch(() => undefined);
+        return;
+      }
+      if (pair === "bembnb" || pair === "bemokb") {
+        setBars([]);
+        return;
+      }
+      getSpotCandles({ data: { pair, frame } })
+        .then((rows) => {
+          if (!dead) setBars(rows);
+        })
+        .catch(() => undefined);
+    };
+    load();
+    const id = window.setInterval(load, 20_000);
+    return () => {
+      dead = true;
+      window.clearInterval(id);
     };
   }, [pair, frame, hash]);
 
@@ -1239,12 +1262,7 @@ export function SpotDesk({
                 [
                   ["bembnb", "BEM/BNB"],
                   ["bemokb", "BEM/OKB"],
-                  ["taiusdt", "TAI/USDT"],
-                  ["taibem", "TAI/BEM"],
                   ["bem", "BEM/USDT"],
-                  ["upusdt", "UP/USDT"],
-                  ["upbem", "UP/BEM"],
-                  ["fab", "FAB/BEM"],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -1279,6 +1297,27 @@ export function SpotDesk({
               >
                 TAPE算力/USDT0
               </button>
+              {(
+                [
+                  ["taiusdt", "TAI/USDT"],
+                  ["taibem", "TAI/BEM"],
+                  ["upusdt", "UP/USDT"],
+                  ["upbem", "UP/BEM"],
+                  ["fab", "FAB/BEM"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setPairMenu(false);
+                    onJump?.({ kind: "pancake", pair: id });
+                  }}
+                  className={`block h-10 w-full px-3 text-left text-sm ${pair === id ? "bg-foil" : "hover:bg-foil/70"}`}
+                >
+                  {label}
+                </button>
+              ))}
               {(
                 [
                   ["btc", "BTC/USDT"],
@@ -1323,7 +1362,7 @@ export function SpotDesk({
           <SpotStats
             zh={lang === "zh"}
             cap={supply != null && midN > 0 ? supply * midN : null}
-            vol={dayVolume(bars)}
+            vol={vol24 != null ? vol24 : dayVolume(bars)}
             capUnit={quoteSym}
             volUnit="USDT"
           />

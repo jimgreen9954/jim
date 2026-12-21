@@ -46,10 +46,9 @@ interface IFabQuoter {
     function quoteExactInputSingle(Params calldata params) external returns (uint256 amountOut, uint256 gasEstimate);
 }
 
-/// Fixed-term loans. No admin and no upgrade. Rates are fixed in this bytecode.
-/// One deployment per chain. BSC is 56, X Layer is 196.
-/// Interest is simple, charged on principal for each completed hour.
-/// After the due hour it is charged at twice that rate until the loan is closed.
+/// Edition 3. A price is posted in full, then again at least one minute later.
+/// Borrowing and the 75% liquidation open only if those two quotes stay within 2%.
+/// Edition 2 stays the slow 0.5% book and is not replaced by this deploy.
 contract TermBook {
     address public immutable safe;
     uint256 public immutable chain;
@@ -63,7 +62,7 @@ contract TermBook {
     uint256 public constant WAD = 1e18;
     uint256 public constant MIN_USD = 10e18;
     uint256 public constant HOUR = 1 hours;
-    uint256 public constant POKE_GAP = 10 minutes;
+    uint256 public constant POKE_GAP = 1 minutes;
     uint256 public constant FRESH = 30 minutes;
     uint8 public constant MAX_LOANS = 16;
     /// Open loans on this book. A deposit or withdrawal revalues all of them.
@@ -162,7 +161,7 @@ contract TermBook {
     }
 
     function edition() external pure returns (uint8) {
-        return 2;
+        return 3;
     }
 
     function nativeId() public pure returns (uint8) {
@@ -316,24 +315,19 @@ contract TermBook {
             return;
         }
         if (block.timestamp < uint256(pxTime[id]) + POKE_GAP) revert Early();
-        uint256 room = prev / 200;
-        if (room == 0) room = 1;
-        uint256 next = spotPx;
-        if (next > prev + room) next = prev + room;
-        else if (next + room < prev) next = prev - room;
-        bool near = spotPx * 10000 <= next * 10200 && next * 10000 <= spotPx * 10200;
-        px[id] = next;
+        // One minute later, take the live quote only if it stayed within 2% of the last post.
+        // A same-transaction pool move cannot open or liquidate: warm stays false until this second post.
+        bool calm = spotPx * 10000 <= prev * 10200 && prev * 10000 <= spotPx * 10200;
+        px[id] = spotPx;
         pxTime[id] = uint64(block.timestamp);
-        if (!near) {
+        if (!calm) {
             warm[id] = false;
-            stamps[id] = 0;
-        } else if (stamps[id] < 3) {
-            stamps[id] += 1;
-            if (stamps[id] >= 3) warm[id] = true;
+            stamps[id] = 1;
         } else {
+            stamps[id] = 3;
             warm[id] = true;
         }
-        emit Poked(id, next);
+        emit Poked(id, spotPx);
     }
 
     function deposit(uint8 id, uint256 amount) external payable lock {

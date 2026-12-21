@@ -1019,6 +1019,36 @@ export function PoolSpot({
               type="button"
               onClick={() => {
                 setPairMenu(false);
+                onJump?.({ kind: "pancake", pair: "bem" });
+              }}
+              className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70"
+            >
+              BEM/USDT
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onPair?.("usdt");
+                setPairMenu(false);
+              }}
+              className={`block h-10 w-full px-3 text-left text-sm ${active === "usdt" ? "bg-foil" : "hover:bg-foil/70"}`}
+            >
+              TAPE/USDT0
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPairMenu(false);
+                onJump?.({ kind: "hash" });
+              }}
+              className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70"
+            >
+              TAPE算力/USDT0
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPairMenu(false);
                 onJump?.({ kind: "pancake", pair: "taiusdt" });
               }}
               className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70"
@@ -1034,16 +1064,6 @@ export function PoolSpot({
               className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70"
             >
               TAI/BEM
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPairMenu(false);
-                onJump?.({ kind: "pancake", pair: "bem" });
-              }}
-              className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70"
-            >
-              BEM/USDT
             </button>
             <button
               type="button"
@@ -1074,26 +1094,6 @@ export function PoolSpot({
               className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70"
             >
               FAB/BEM
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onPair?.("usdt");
-                setPairMenu(false);
-              }}
-              className={`block h-10 w-full px-3 text-left text-sm ${active === "usdt" ? "bg-foil" : "hover:bg-foil/70"}`}
-            >
-              TAPE/USDT0
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPairMenu(false);
-                onJump?.({ kind: "hash" });
-              }}
-              className="block h-10 w-full px-3 text-left text-sm hover:bg-foil/70"
-            >
-              TAPE算力/USDT0
             </button>
             {(
               [
