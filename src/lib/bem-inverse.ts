@@ -30,6 +30,12 @@ export const OLD_INVERSE = {
   xlayer: "0xb1d133fE29255EB4Ac9B05d647d49cd7F05ff631",
 } as const;
 
+const DEAD_X = new Set([
+  "0xb1d133fe29255eb4ac9b05d647d49cd7f05ff631",
+  "0xd0580192e98ea6ceb9c7b6191ed2e27560911697",
+  "0x521e98ba48e58d34293d9628e76c1b6e366906ff",
+]);
+
 const abi = parseAbi([
   "function coinBook() view returns (bool)",
   "function edition() view returns (uint8)",
@@ -121,7 +127,7 @@ export function inverseSafe(chain: CoinChain): string {
 export function inverseAddress(chain: CoinChain): string {
   if (typeof localStorage !== "undefined") {
     const saved = localStorage.getItem(`tapeliquid-inverse-${chain}`);
-    if (saved && /^0x[0-9a-fA-F]{40}$/.test(saved) && saved.toLowerCase() !== OLD_INVERSE.xlayer.toLowerCase()) return saved;
+    if (saved && /^0x[0-9a-fA-F]{40}$/.test(saved) && !DEAD_X.has(saved.toLowerCase())) return saved;
   }
   return PINNED[chain];
 }

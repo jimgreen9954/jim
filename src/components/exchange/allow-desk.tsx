@@ -60,6 +60,8 @@ const ROWS: Row[] = [
   { id: "bsc-bem-coin-old", chain: 56, what: "币本位", token: BSC.bem, symbol: "BEM", spender: OLD_INVERSE.bsc, who: "旧 BEM 币本位", amount: true },
   { id: "x-bem-coin", chain: 196, what: "币本位", token: TAPE_BEM, symbol: "BEM", spender: inverseAddress("xlayer") as Hex, who: "BEM 币本位", amount: true },
   { id: "x-bem-coin-dead", chain: 196, what: "币本位", token: TAPE_BEM, symbol: "BEM", spender: OLD_INVERSE.xlayer, who: "作废的 X Layer 币本位", amount: true },
+  { id: "x-bem-coin-dead-2", chain: 196, what: "币本位", token: TAPE_BEM, symbol: "BEM", spender: "0xd0580192E98eA6CEB9c7b6191Ed2E27560911697", who: "作废的 X Layer 币本位", amount: true },
+  { id: "x-bem-coin-dead-3", chain: 196, what: "币本位", token: TAPE_BEM, symbol: "BEM", spender: "0x521e98Ba48e58D34293d9628E76C1b6E366906fF", who: "作废的 X Layer 币本位", amount: true },
   { id: "bsc-usdt-spot", chain: 56, what: "现货", token: BSC.usdt, symbol: "USDT", spender: BSC.router, who: "现货路由" },
   { id: "bsc-bem-spot", chain: 56, what: "现货", token: BSC.bem, symbol: "BEM", spender: BSC.router, who: "现货路由" },
   { id: "bsc-bem-bnb", chain: 56, what: "现货", token: BSC.bem, symbol: "BEM", spender: BSC.router, who: "BEM/BNB" },
