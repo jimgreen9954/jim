@@ -1,6 +1,6 @@
-# TAPELIQUID
+# TAPELIQUID · TapeOut
 
-Spot and perpetuals. TAPE is the only platform coin, and only on X Layer. Cap 21,000,000. Emission 7,200 a day.
+Spot and perpetuals for TapeOut. TAPE is the only platform coin, and only on X Layer. Cap 21,000,000. Emission 7,200 a day.
 
 Rules: [app.tapeliquid.net/whitepaper](https://app.tapeliquid.net/whitepaper). If this file and the page disagree, the page and the chain win.
 
