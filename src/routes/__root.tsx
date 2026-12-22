@@ -3,7 +3,7 @@ import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import appCss from "../styles.css?url";
 
-const APP_NAME = "TAPELIQUID Spot and Perp Trading";
+const APP_NAME = "TAPELIQUID · TapeOut";
 
 export const Route = createRootRoute({
   head: () => ({
@@ -15,7 +15,7 @@ export const Route = createRootRoute({
       {
         name: "description",
         content:
-          "BEM and BNB spot on PancakeSwap. Two perpetual contracts. A TapeOut wafer on X Layer.",
+          "TapeOut 的 TAPELIQUID。BEM 现货、USDT 永续、BEM 币本位，以及 X Layer 上的晶圆。",
       },
     ],
     links: [

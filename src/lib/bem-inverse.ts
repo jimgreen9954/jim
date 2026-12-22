@@ -22,19 +22,13 @@ export type CoinChain = "bsc" | "xlayer";
 
 const PINNED = {
   bsc: "0x2653F1a63B6257994Ad2aEBcAd790A227707804f",
-  xlayer: "0xF79b3DF60542C7e61bdfF5fEEE6B061075DeAcc9",
+  xlayer: "0xa0C49fFa4B7941830235cde974d9B2a8420CD375",
 } as const;
 
 export const OLD_INVERSE = {
   bsc: "0x9B3398EFE2Ed7EaFE584f2cca54Eb338028FA6BB",
   xlayer: "0xb1d133fE29255EB4Ac9B05d647d49cd7F05ff631",
 } as const;
-
-const DEAD_X = new Set([
-  "0xb1d133fe29255eb4ac9b05d647d49cd7f05ff631",
-  "0xd0580192e98ea6ceb9c7b6191ed2e27560911697",
-  "0x521e98ba48e58d34293d9628e76c1b6e366906ff",
-]);
 
 const abi = parseAbi([
   "function coinBook() view returns (bool)",
@@ -125,10 +119,6 @@ export function inverseSafe(chain: CoinChain): string {
 }
 
 export function inverseAddress(chain: CoinChain): string {
-  if (typeof localStorage !== "undefined") {
-    const saved = localStorage.getItem(`tapeliquid-inverse-${chain}`);
-    if (saved && /^0x[0-9a-fA-F]{40}$/.test(saved) && !DEAD_X.has(saved.toLowerCase())) return saved;
-  }
   return PINNED[chain];
 }
 
@@ -444,6 +434,16 @@ export async function deployInverse(chain: CoinChain): Promise<string> {
   const receipt = await clientOf(chain).waitForTransactionReceipt({ hash, timeout: 180_000 });
   if (receipt.status !== "success") throw new Error("revert");
   const landed = createdAddress(receipt.logs);
+  const edition = await clientOf(chain).readContract({ address: landed as Hex, abi, functionName: "edition" }).catch(() => 0);
+  if (Number(edition) < 3) throw new Error("oldbook");
+  try {
+    await clientOf(chain).call({
+      to: landed as Hex,
+      data: encodeFunctionData({ abi, functionName: "push", args: [1n] }),
+    });
+  } catch {
+    throw new Error("oldbook");
+  }
   localStorage.setItem(`tapeliquid-inverse-${chain}`, landed);
   return landed;
 }

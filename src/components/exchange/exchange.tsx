@@ -662,6 +662,7 @@ function Header({
             className="size-6 rounded-full"
           />
           <span className="text-[15px] font-medium tracking-tight">TAPELIQUID</span>
+          <span className="text-[10px] tracking-[0.16em] text-ink/45">TapeOut</span>
         </button>
         <nav className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
           {item(zh ? "现货" : "Spot", floor === "desk" && desk === "spot", spots)}

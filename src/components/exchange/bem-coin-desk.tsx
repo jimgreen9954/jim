@@ -11,18 +11,19 @@ import {
   bemText,
   cancelInverse,
   closeInverse,
-  deployInverse,
+  inverseAddress,
+  inverseSafe,
   liquidateInverse,
   openInverse,
   pushInverse,
   readInverse,
   takeInverse,
   usdText,
-  inverseSafe,
   type CoinChain,
   type CoinQuote,
   type CoinSnap,
 } from "@/lib/bem-inverse";
+import { clearArm, readArm, writeArm, type Arm } from "@/lib/stops";
 import { connectXLayer } from "@/lib/xlayer";
 import { xCap } from "@/lib/okb";
 import { TAPE_BEM } from "@/lib/tape-pool";
@@ -97,13 +98,20 @@ export function BemCoinDesk({
   const [phone, setPhone] = useState<PhonePane>(wantedPane);
   const [frame, setFrame] = useState<CandleFrame>("1h");
   const [bars, setBars] = useState<Bar[]>([]);
-  const [dock, setDock] = useState<"bal" | "pos" | "ord">("pos");
+  const [dock, setDock] = useState<"bal" | "pos" | "ord" | "hist">("pos");
   const [armClose, setArmClose] = useState("");
+  const [guard, setGuard] = useState(false);
+  const [tpText, setTpText] = useState("");
+  const [slText, setSlText] = useState("");
+  const [arm, setArm] = useState<Arm | null>(null);
+  const [hist, setHist] = useState<{ t: number; text: string }[]>([]);
+  const firing = useRef(false);
   const [spot, setSpot] = useState(0);
   const [supply, setSupply] = useState<number | null>(null);
   const [vol24, setVol24] = useState<number | null>(null);
   const pairBtn = useRef<HTMLButtonElement>(null);
   const chainLabel = chain === "xlayer" ? "X Layer" : "BSC";
+  const bookKey = `coin:${inverseAddress(chain)}`;
   const safe = inverseSafe(chain).toLowerCase();
   const isSafe = account?.toLowerCase() === safe;
   const fresh = snap != null && snap.mark > 0n && Date.now() / 1000 - snap.markedAt <= 30 * 60;
@@ -136,6 +144,10 @@ export function BemCoinDesk({
   const quoted = follows && spotN > 0 ? spotN : markN;
   const usePx = style === "market" ? quoted : Number(price) || quoted;
   const notional = typedMargin > 0 && lev > 0 ? typedMargin * lev : 0;
+  const watchPx = quoted > 0 ? quoted : markN;
+  const openInterest = (snap?.quotes ?? []).reduce((sum, row) => sum + bemNum(row.margin), 0) + (deal ? bemNum(deal.marginL + deal.marginS) : 0);
+  const coinSize = deal && watchPx > 0 ? (bemNum(sideMargin) * sideLev) / watchPx : 0;
+  const stopOn = arm && !arm.spent ? arm : null;
 
   useEffect(() => {
     let dead = false;
@@ -168,6 +180,55 @@ export function BemCoinDesk({
       window.clearInterval(id);
     };
   }, [chain, account, rev]);
+
+  useEffect(() => {
+    if (!account) {
+      setArm(null);
+      return;
+    }
+    setArm(readArm(account, bookKey));
+    try {
+      const rows = JSON.parse(window.localStorage.getItem("tapeliquid-coin-hist") ?? "[]") as { t: number; chain: string; text: string }[];
+      setHist(rows.filter((row) => row.chain === chain).slice(0, 12));
+    } catch {
+      setHist([]);
+    }
+  }, [account, bookKey, chain, rev]);
+
+  useEffect(() => {
+    if (!account || !deal || firing.current) return;
+    const row = readArm(account, bookKey);
+    if (!row || row.spent || row.hold) return;
+    if (row.deal && row.deal !== deal.id) return;
+    if (!row.deal && row.before != null && row.before === deal.id) return;
+    if (!(watchPx > 0)) return;
+    const tpHit = row.tp > 0 && (mineLong ? watchPx >= row.tp : watchPx <= row.tp);
+    const slHit = row.sl > 0 && (mineLong ? watchPx <= row.sl : watchPx >= row.sl);
+    if (!tpHit && !slHit) return;
+    firing.current = true;
+    const bound = { ...row, deal: deal.id, spent: false, hold: false };
+    writeArm(bound);
+    setArm(bound);
+    closeInverse(chain, account, BigInt(deal.id))
+      .then(() => {
+        const done = { ...bound, spent: true };
+        writeArm(done);
+        setArm(done);
+        setBad(false);
+        setNote(zh ? "止盈或止损已平仓。" : "The stop closed the position.");
+        setRev((n) => n + 1);
+      })
+      .catch(() => {
+        const held = { ...bound, hold: true };
+        writeArm(held);
+        setArm(held);
+        setBad(true);
+        setNote(zh ? "平仓没有完成。保护还在，点再试一次。" : "The close did not finish. The stop is still there. Tap retry.");
+      })
+      .finally(() => {
+        firing.current = false;
+      });
+  }, [account, deal, watchPx, mineLong, bookKey, chain, zh]);
 
   useEffect(() => {
     let dead = false;
@@ -239,6 +300,7 @@ export function BemCoinDesk({
     if (code === "safe") say(zh ? "这一笔只有多签能记。" : "Only the multisig can post that.", true);
     else if (code === "leader") say(zh ? "这个钱包不是多签的签名地址。" : "This wallet is not a signer of the multisig.", true);
     else if (code === "second") say(zh ? "已记下这个地址的签名。换成另一个签名地址再点一次。" : "This signature is saved. Switch to the other signer and tap again.", true);
+    else if (code === "oldbook") say(zh ? "这本读不了现货价，没有接上。刷新后再签一次。" : "That book cannot read the spot, so it was not connected. Refresh and sign once more.", true);
     else if (code === "more") say(zh ? "之前的授权还在。先到授权页清掉，再来。" : "An older approval is still open. Clear it, then try again.", true);
     else if (code === "amount") say(zh ? "保证金要在 1 到 5000 BEM。" : "Margin has to be from 1 to 5000 BEM.", true);
     else if (code === "lev") say(zh ? "杠杆是 1 到 20。" : "Leverage is 1 to 20.", true);
@@ -257,6 +319,13 @@ export function BemCoinDesk({
       .then(() => {
         setRev((n) => n + 1);
         say(done);
+        try {
+          const prev = JSON.parse(window.localStorage.getItem("tapeliquid-coin-hist") ?? "[]") as { t: number; chain: string; text: string }[];
+          prev.unshift({ t: Date.now(), chain, text: done });
+          window.localStorage.setItem("tapeliquid-coin-hist", JSON.stringify(prev.slice(0, 40)));
+        } catch {
+          /* the blotter is only a local note */
+        }
       })
       .catch(fail)
       .finally(() => setBusy(false));
@@ -368,6 +437,20 @@ export function BemCoinDesk({
       );
       return;
     }
+    const tp = Number(tpText);
+    const sl = Number(slText);
+    if (account && guard && (tp > 0 || sl > 0)) {
+      const next: Arm = {
+        account,
+        perp: bookKey,
+        long: intent === "long",
+        tp: tp > 0 ? tp : 0,
+        sl: sl > 0 ? sl : 0,
+        spent: false,
+      };
+      writeArm(next);
+      setArm(next);
+    }
     run(
       () => openInverse(chain, account, intent === "long", margin, lev, pxText(usePx)),
       zh ? "挂单已上。对手来了才成交。0.20% 已经扣给多签。" : "Quote is up. It fills when someone takes it. The 0.20% already went to the multisig.",
@@ -461,6 +544,7 @@ export function BemCoinDesk({
                   tone: "",
                 },
                 { k: zh ? "保险金" : "Insurance", v: snap ? `${bemText(snap.insurance)} BEM` : "—", tone: "" },
+                { k: zh ? "持仓量" : "Open interest", v: openInterest > 0 ? `${openInterest.toFixed(2)} BEM` : "—", tone: "" },
                 { k: zh ? "资金费" : "Funding", v: zh ? "不收" : "None", tone: "" },
               ] as const
             ).map((stat) => (
@@ -500,6 +584,8 @@ export function BemCoinDesk({
               entry={entryN}
               mark={markN}
               liq={liqN}
+              tp={stopOn?.tp ?? 0}
+              sl={stopOn?.sl ?? 0}
               lang={zh ? "zh" : "en"}
               desk="perp"
               frame={frame}
@@ -665,7 +751,24 @@ export function BemCoinDesk({
                 {zh ? "只减仓" : "Reduce only"}
               </label>
               <span className="font-mono text-ink/45">GTC</span>
+              <label className="ml-auto flex items-center gap-2">
+                <input type="checkbox" checked={guard} onChange={() => setGuard((on) => !on)} />
+                {zh ? "止盈/止损" : "TP / SL"}
+              </label>
             </div>
+            {guard ? (
+              <div className="grid grid-cols-2 gap-2">
+                <label className="border border-gold/40 px-2 py-2">
+                  <span className="block text-[11px] text-ink/45">{zh ? "止盈" : "Take profit"}</span>
+                  <input value={tpText} onChange={(event) => setTpText(event.target.value)} inputMode="decimal" placeholder={watchPx > 0 ? pxText(watchPx * (intent === "long" ? 1.05 : 0.95)) : ""} className="w-full bg-transparent font-mono text-sm outline-none" />
+                </label>
+                <label className="border border-gold/40 px-2 py-2">
+                  <span className="block text-[11px] text-ink/45">{zh ? "止损" : "Stop"}</span>
+                  <input value={slText} onChange={(event) => setSlText(event.target.value)} inputMode="decimal" placeholder={watchPx > 0 ? pxText(watchPx * (intent === "long" ? 0.97 : 1.03)) : ""} className="w-full bg-transparent font-mono text-sm outline-none" />
+                </label>
+                <p className="col-span-2 text-[11px] text-ink/45">{zh ? "记在这台浏览器。页面开着才会平仓。" : "Saved in this browser. It closes only while this page is open."}</p>
+              </div>
+            ) : null}
             <div className="grid grid-cols-2 gap-y-1 font-mono text-[11px]">
               <span className="text-ink/45">{zh ? "强平价格" : "Liq. price"}</span>
               <span className="text-right">{liqN > 0 ? pxText(liqN) : "—"}</span>
@@ -676,44 +779,9 @@ export function BemCoinDesk({
               <span className="text-ink/45">{zh ? "费用" : "Fee"}</span>
               <span className="text-right">0.20% / 0.20%</span>
             </div>
-            {!follows ? (
-              <p className="text-xs text-ink/55">
-                {zh
-                  ? "这一本要一点点追现货，所以按图上的价格开不了。多签换一本之后，开仓自己读池子近 10 分钟的价格。Gas Limit 填 3000000。"
-                  : "This book can only creep toward the spot, so the chart price will not open. After the multisig replaces it, an open reads the pool's 10-minute price itself. Set the gas limit to 3000000."}
-              </p>
-            ) : (
-              <p className="text-xs text-ink/45">
-                {zh ? "开仓按池子近 10 分钟的价格，不用再追。" : "An open uses the pool's 10-minute price. Nothing else to post."}
-              </p>
-            )}
-            {!follows ? (
-              <button
-                type="button"
-                className="min-h-11 w-full border border-gold text-sm"
-                disabled={busy}
-                onClick={() => {
-                  if (!account) {
-                    (chain === "xlayer" ? connectXLayer() : connectBsc()).catch(() => say(zh ? "先连接钱包。" : "Connect a wallet first.", true));
-                    return;
-                  }
-                  setBusy(true);
-                  deployInverse(chain)
-                    .then((addr) => {
-                      setRev((n) => n + 1);
-                      say(
-                        zh
-                          ? `已换上 ${addr}。把这行发我，写进页面后别人用的才是这一本。`
-                          : `Replaced ${addr}. Send me this line so everyone else uses it.`,
-                      );
-                    })
-                    .catch(fail)
-                    .finally(() => setBusy(false));
-                }}
-              >
-                {zh ? `换成跟着现货的${chainLabel}账本` : `Replace the ${chainLabel} book`}
-              </button>
-            ) : null}
+            <p className="text-xs text-ink/45">
+              {zh ? "开仓按池子近 10 分钟的价格，和现货贴在一起。" : "An open uses the pool's 10-minute price, next to the spot."}
+            </p>
             <button type="button" className={`min-h-11 w-full text-sm ${intent === "short" && fresh && !reduceOnly ? "hl-sell" : "hl-buy"}`} disabled={busy} onClick={submit}>
               {action}
             </button>
@@ -728,6 +796,7 @@ export function BemCoinDesk({
                 ["bal", zh ? "余额" : "Balances"],
                 ["pos", zh ? `仓位 (${deal ? 1 : 0})` : `Positions (${deal ? 1 : 0})`],
                 ["ord", zh ? `当前委托 (${snap?.mine ? 1 : 0})` : `Orders (${snap?.mine ? 1 : 0})`],
+                ["hist", zh ? "历史" : "History"],
               ] as const
             ).map(([id, label]) => (
               <button key={id} type="button" onClick={() => setDock(id)} className={`h-8 shrink-0 px-2 text-xs ${dock === id ? "tab-on" : "text-ink/45"}`}>
@@ -751,8 +820,10 @@ export function BemCoinDesk({
                         BEM-USD · {chainLabel} <span className={mineLong ? "text-[#1b6b45]" : "text-sell"}>{mineLong ? (zh ? "多" : "Long") : zh ? "空" : "Short"}{sideLev ? ` ${sideLev}×` : ""}</span>
                       </p>
                       <p className="mt-1 font-mono text-[11px] text-ink/50">
-                        {bemText(sideMargin)} BEM · {pxText(entryN)} → {pxText(markN)}
+                        {bemText(sideMargin)} BEM · {coinSize > 0 ? `${coinSize.toFixed(4)} BEM` : ""} · {pxText(entryN)} → {pxText(watchPx)}
                         {liqN > 0 ? ` · ${zh ? "强平" : "Liq"} ${pxText(liqN)}` : ""}
+                        {stopOn && stopOn.tp > 0 ? ` · ${zh ? "止盈" : "TP"} ${pxText(stopOn.tp)}` : ""}
+                        {stopOn && stopOn.sl > 0 ? ` · ${zh ? "止损" : "SL"} ${pxText(stopOn.sl)}` : ""}
                       </p>
                     </div>
                     <div className={`shrink-0 text-right font-mono ${pnl >= 0n ? "text-[#1b6b45]" : "text-sell"}`}>
@@ -777,11 +848,27 @@ export function BemCoinDesk({
                         return;
                       }
                       setArmClose("");
+                      if (account) clearArm(account, bookKey);
+                      setArm(null);
                       run(() => closeInverse(chain, account ?? "", BigInt(deal.id)), zh ? "已按标记平仓。BEM 回到两边的钱包。" : "Closed at the mark. BEM went back to both wallets.");
                     }}
                   >
                     {armClose === deal.id ? (zh ? "再点一次" : "Tap again") : zh ? "平仓" : "Close"}
                   </button>
+                  {arm?.hold ? (
+                    <button
+                      type="button"
+                      className="ml-2 mt-2 h-8 border border-gold/50 px-3"
+                      onClick={() => {
+                        if (!account || !arm) return;
+                        const next = { ...arm, hold: false };
+                        writeArm(next);
+                        setArm(next);
+                      }}
+                    >
+                      {zh ? "再试一次" : "Retry"}
+                    </button>
+                  ) : null}
                 </div>
               ) : (
                 <p className="px-1 text-ink/45">{snap?.mine ? (zh ? "还没有成交。挂着的单在「当前委托」。" : "Nothing has filled. The resting order is under Orders.") : zh ? "尚无开放仓位" : "No open position"}</p>
@@ -792,6 +879,19 @@ export function BemCoinDesk({
                 <OrderRow zh={zh} chainLabel={chainLabel} quote={snap.mine} busy={busy} onCancel={() => run(() => cancelInverse(chain, account ?? "", BigInt(snap.mine?.id ?? "0")), zh ? "挂单已撤。扣过的 0.20% 不退。" : "Quote cancelled. The 0.20% stays taken.")} />
               ) : (
                 <p className="px-1 text-ink/45">{zh ? "没有挂着的单。" : "No resting order."}</p>
+              )
+            ) : null}
+            {dock === "hist" ? (
+              hist.length ? (
+                <div className="flex flex-col gap-1">
+                  {hist.map((row) => (
+                    <p key={row.t} className="font-mono text-[11px] text-ink/70">
+                      {new Date(row.t).toLocaleString()} · {row.text}
+                    </p>
+                  ))}
+                </div>
+              ) : (
+                <p className="px-1 text-ink/45">{zh ? "还没有成交记录。" : "No fills yet."}</p>
               )
             ) : null}
             {dock === "pos" && (snap?.risky.length ?? 0) > 0 ? (
