@@ -230,52 +230,17 @@ function DeskLadder({
     }
     return [...buckets.values()];
   };
-  const bookAsks = nearAsks.length + nearBids.length > 0 && !showFar ? nearAsks : asks;
-  const bookBids = nearAsks.length + nearBids.length > 0 && !showFar ? nearBids : bids;
+  const bookAsks = showFar ? asks : nearAsks;
+  const bookBids = showFar ? bids : nearBids;
   const askRows = group(bookAsks);
   const bidRows = group(bookBids);
-  const bestAsk = (nearAsks.length ? nearAsks : asks).at(-1)?.px ?? 0;
-  const bestBid = (nearBids.length ? nearBids : bids).at(0)?.px ?? 0;
+  const bestAsk = bookAsks.at(-1)?.px ?? 0;
+  const bestBid = bookBids.at(0)?.px ?? 0;
   const spread = bestAsk > 0 && bestBid > 0 ? bestAsk - bestBid : 0;
   const zh = lang === "zh";
   const midPx = bestBid > 0 && bestAsk > 0 ? (bestBid + bestAsk) / 2 : mark > 0 ? mark : bookMark;
-  const stepOf = (px: number) => {
-    if (!(px > 0)) return 0.01;
-    if (px >= 1000) return 1;
-    if (px >= 100) return 0.1;
-    if (px >= 10) return 0.01;
-    if (px >= 1) return 0.001;
-    return px * 0.001;
-  };
-  const fillSide = (rows: typeof askRows, side: "ask" | "bid") => {
-    const kept = side === "ask" ? rows.slice(-8) : rows.slice(0, 8);
-    const need = 8 - kept.length;
-    if (need <= 0 || !(midPx > 0)) return kept;
-    const step = stepOf(midPx);
-    const seen = new Set(kept.map((row) => row.px.toFixed(6)));
-    const extra = [];
-    const edge = side === "ask" ? (kept[0]?.px ?? midPx) : (kept.at(-1)?.px ?? midPx);
-    for (let i = 1; extra.length < need && i < 80; i++) {
-      const px = side === "ask" ? edge + step * i : edge - step * i;
-      if (!(px > 0)) break;
-      const key = px.toFixed(6);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      extra.push({
-        perp: "ghost",
-        quote: { id: `${side}-${i}`, user: "", long: side === "bid", margin: 0n, lev: 0, price: 0n },
-        px,
-        limit: px,
-        margin: 0,
-        size: 0,
-        ghost: true,
-      });
-    }
-    if (side === "ask") return [...extra.sort((a, b) => b.px - a.px), ...kept].slice(-8);
-    return [...kept, ...extra].slice(0, 8);
-  };
-  const showAsks = fillSide(askRows, "ask");
-  const showBids = fillSide(bidRows, "bid");
+  const showAsks = askRows.slice(-12);
+  const showBids = bidRows.slice(0, 12);
   const isMine = (row: (typeof drawn)[number]) =>
     Boolean(account && row.quote?.user && row.quote.user.toLowerCase() === account.toLowerCase());
   const withMine = (shown: typeof showAsks, source: typeof asks) => {
@@ -379,10 +344,24 @@ function DeskLadder({
             {midPx > 0 ? (midPx >= 100 ? midPx.toFixed(2) : midPx.toFixed(4)) : "—"}
           </span>
           <span className="text-[11px] text-ink/40">
-            {spreadPct > 0 ? `${spreadPct.toFixed(3)}%` : zh ? "标记" : "Mark"}
+            {spreadPct > 0 ? `${spreadPct.toFixed(3)}%` : zh ? "现价" : "Price"}
           </span>
         </button>
+        {liveAsks.length === 0 && liveBids.length === 0 ? (
+          <p className="px-2 py-2 text-center text-[11px] text-ink/45">{zh ? "这个价没有挂单" : "No orders at this price"}</p>
+        ) : null}
         {liveBids.map((row) => line(row, false))}
+        {farCount > 0 ? (
+          <button type="button" className="px-2 py-1 text-left text-[11px] text-ink/45" onClick={() => setShowFar((on) => !on)}>
+            {showFar
+              ? zh
+                ? "收起远离现价的挂单"
+                : "Hide orders away from the price"
+              : zh
+                ? `还有 ${farCount} 笔挂单离现价较远`
+                : `${farCount} orders sit away from this price`}
+          </button>
+        ) : null}
       </div>
     </div>
   );

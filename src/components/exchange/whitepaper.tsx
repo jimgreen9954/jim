@@ -26,7 +26,10 @@ const zhBody: Section[] = [
  h: "风险",
  ps: [
  "本页是规则，不是审计，也不是收益承诺。合约不能升级。没有管理员也不等于不能被攻击。浅池上的标记价仍可能被带动。",
- "不通过函数直接转进合约的资产，取不回。页面只授这一笔要用的数量，只打给页面写明的合约。外人不能从这页部署给大家用的合约。以前留下的无限授权不会自己消失。旧合约 0xC5A63E4c37c23F97558673731196abC30FBFa659 的 run 可以由调用者指定任意地址和数据，对它的授权请改成 0。新合约只能由该链多签部署。",
+ "不通过函数直接转进合约的资产，取不回。页面只授这一笔要用的数量，只打给页面写明的合约。外人不能从这页部署给大家用的合约。新合约只能由该链多签部署。",
+ "授权只给被授权的合约用。现货路由、现在的台费、永续、币本位、借贷、期贷和 ALPHA 记分，都只从签名的钱包扣。别人不能拿这笔授权把币转走。无限授权不会自己消失，不用的到授权页改成 0。币本位只授填写的数量。",
+ "旧合约 0xC5A63E4c37c23F97558673731196abC30FBFa659 的 run 可以由调用者指定任意合约和数据。授给它的额度，别人可以转走。授权页不再列出它。请把额度改成 0。",
+ "UP 现货池和 TAI 现货池是可升级代理。UP 的升级权在 0x765389234ec74AC8e3106b6fafD34Fbb7647bDdc，TAI 的升级权在 0x6c41A79D4dC0334AA142929b175A30a2FA66c862。换过实现之后，已经授出的额度可以被新代码动用。随机地址做不到。",
  "跟单金库存入后，对稳定币是无限授权。有挂单或仓位时不能存，也不能取。有份额的人可以申请退出，满 6 小时后任何人可以平掉这口金库自己的单。申请之后不能再开。",
  ],
  },
@@ -72,7 +75,7 @@ const zhBody: Section[] = [
  ps: [
  "页面估算只看当前地址，最近 14 个 UTC 日。持仓用现在的余额：X Layer 的 TAPE，加上两边的 BEM。不到 5 美元，当天买入也是 0。5、20、100、500 美元为 1、2、3、4 分。",
  "买入从 0.5 美元起，基础分是 floor(log2(金额 / 0.5)) + 1。TAPE ×1.5，BEM ×1，官方池再 ×1.2。一天最多 20，超过 80 笔打五折。X Layer 约 12 小时，BSC 约 2 万个区块，之外记 0。NAND、LATCH 或已开工电路每天 +0.5。Punk 只取最高一级：普通 +0.5，少见 +1，稀有及以上 +1.5。",
- "领取不认调用者填的数字。记分合约自己算：先验证，满 2 小时且余额没少，持仓才计入。买入只算经过记分合约的成交。没有给任意地址加分的函数。门槛 100，每次扣 10，一个地址一次。充值和取回剩余只有该链多签。多签部署之后才打币。",
+ "领取不认调用者填的数字。记分合约自己算：先验证，满 2 小时且余额没少，持仓才计入。买入只算经过记分合约的成交，并且只从签名的钱包扣。没有给任意地址加分的函数。门槛 100，每次扣 10，一个地址一次。充值和取回剩余只有该链多签。记分和领取还没有固定地址，多签部署之后页面才记住。多签部署之后才打币。",
  ],
  },
  {
@@ -96,7 +99,10 @@ const en: Section[] = [
  h: "Risk",
  ps: [
  "This page is the rulebook. It is not an audit and it is not a promise of return. The contracts cannot be upgraded. No administrator does not mean they cannot be attacked. A mark that reads a thin pool can still be moved.",
- "A raw transfer into a contract cannot be withdrawn. The page approves only the amount of that action, and only to a contract the page names. A visitor cannot deploy a contract other people will use. An old unlimited allowance does not disappear. Contract 0xC5A63E4c37c23F97558673731196abC30FBFa659 lets its caller choose any call. Set every allowance for it to zero. A new contract can be deployed only by that chain's multisig.",
+ "A raw transfer into a contract cannot be withdrawn. The page approves only the amount of that action, and only to a contract the page names. A visitor cannot deploy a contract other people will use. A new contract can be deployed only by that chain's multisig.",
+ "An allowance can be used only by the contract it names. The spot routers, the current fee contracts, the perpetuals, coin margin, lending, term loans and the ALPHA score contract pull only from the wallet that signs. Someone else cannot take the coins with that allowance. An unlimited allowance does not expire. Set an unused one to zero on the allow page. Coin margin takes the amount you type.",
+ "Contract 0xC5A63E4c37c23F97558673731196abC30FBFa659 lets its caller choose any call. An allowance to it can be taken by someone else. It is no longer on the allow page. Set that allowance to zero.",
+ "The UP and TAI spot pools are upgradeable proxies. UP upgrades are held by 0x765389234ec74AC8e3106b6fafD34Fbb7647bDdc. TAI upgrades are held by 0x6c41A79D4dC0334AA142929b175A30a2FA66c862. After a new implementation, an existing allowance can be spent by the new code. A random address cannot do that.",
  "A copy-vault deposit leaves an unlimited stablecoin allowance. A deposit or a withdrawal needs the vault flat. A shareholder can ask to exit. Six hours later anyone can flatten that vault's own orders. After the request, the leader cannot open again.",
  ],
  },
@@ -142,7 +148,7 @@ const en: Section[] = [
  ps: [
  "The page estimate is one address and the last 14 UTC days. Holdings use the balance now: TAPE on X Layer, plus BEM on both chains. Under 5 dollars, that day's buys are also 0. 5, 20, 100 and 500 dollars are 1, 2, 3 and 4.",
  "Buys start at 0.5 dollars. The base is floor(log2(amount / 0.5)) + 1. TAPE ×1.5, BEM ×1, and the official pool ×1.2 more. The cap is 20 a day. More than 80 buys is halved. X Layer covers about 12 hours. BSC covers about 20,000 blocks. Older than that scores 0. NAND, LATCH, or a started circuit is +0.5 a day. A Punk uses only its highest tier: common +0.5, uncommon +1, rare and above +1.5.",
- "A claim ignores the number the caller sends. The score contract computes it. Holdings count only after a verify, two hours old, with the balance still there. A buy counts only when that trade goes through the score contract. There is no function that grants points to an arbitrary address. The threshold is 100. A claim spends 10, once per address. Only that chain's multisig can deposit or take the remainder. Coins move only after that multisig deploys the pool.",
+ "A claim ignores the number the caller sends. The score contract computes it. Holdings count only after a verify, two hours old, with the balance still there. A buy counts only when that trade goes through the score contract, and the contract pulls only from the wallet that signs. There is no function that grants points to an arbitrary address. The threshold is 100. A claim spends 10, once per address. Only that chain's multisig can deposit or take the remainder. The score and claim contracts have no fixed address yet. The page remembers them after that multisig deploys them. Coins move only after that deploy.",
  ],
  },
  {
@@ -248,7 +254,9 @@ const nowZh = [
  ["BSC 返佣", LOCKED_REBATE.bsc],
  ["X Layer 返佣", LOCKED_REBATE.xlayer],
  ["红包章", RED_STAMP],
- ["不要授权", "0xC5A63E4c37c23F97558673731196abC30FBFa659。作废的币本位不要再授，授权页可改为 0"],
+ ["BSC 台费", "0x6E7B7145c10AA01C63918F201Fb4d73f8aeCfF9a，只扣签名人"],
+ ["X Layer 台费", "0x5a76855251Fa311001319D5f59D7dA9A4c6e87c5，只扣签名人"],
+ ["不要授权", "0xC5A63E4c37c23F97558673731196abC30FBFa659。run 可以指定任意调用，授给它的币别人可以转走。授权页已拿掉，额度请改成 0"],
 ];
 
 const nowEn = [
@@ -291,7 +299,9 @@ const nowEn = [
  ["BSC rebate", LOCKED_REBATE.bsc],
  ["X Layer rebate", LOCKED_REBATE.xlayer],
  ["Red-packet stamp", RED_STAMP],
- ["Do not approve", "0xC5A63E4c37c23F97558673731196abC30FBFa659. Retired coin-margin books are listed on the allow page and should be set to zero"],
+ ["BSC desk fee", "0x6E7B7145c10AA01C63918F201Fb4d73f8aeCfF9a. Pulls only the signer"],
+ ["X Layer desk fee", "0x5a76855251Fa311001319D5f59D7dA9A4c6e87c5. Pulls only the signer"],
+ ["Do not approve", "0xC5A63E4c37c23F97558673731196abC30FBFa659. Its run call can be aimed anywhere, so an allowance can be taken by someone else. It is off the allow page. Set the allowance to zero"],
 ];
 export function Whitepaper() {
  const lang = useExchange((s) => s.lang);

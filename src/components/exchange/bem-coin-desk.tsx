@@ -105,6 +105,7 @@ export function BemCoinDesk({
   const [slText, setSlText] = useState("");
   const [arm, setArm] = useState<Arm | null>(null);
   const [hist, setHist] = useState<{ t: number; text: string }[]>([]);
+  const [bookTab, setBookTab] = useState<"book" | "tape">("book");
   const firing = useRef(false);
   const [spot, setSpot] = useState(0);
   const [supply, setSupply] = useState<number | null>(null);
@@ -635,12 +636,33 @@ export function BemCoinDesk({
 
           <div className="ph-book order-3 flex h-full min-h-[28rem] min-w-0 flex-col self-stretch border-t border-gold xl:order-2 xl:border-t-0 xl:border-l">
             <div className="flex h-9 items-center gap-3 border-b border-gold px-3 text-xs">
-              <span className="tab-on">{zh ? "订单簿" : "Book"}</span>
+              <button type="button" onClick={() => setBookTab("book")} className={bookTab === "book" ? "tab-on" : "text-ink/45"}>
+                {zh ? "订单簿" : "Book"}
+              </button>
+              <button type="button" onClick={() => setBookTab("tape")} className={bookTab === "tape" ? "tab-on" : "text-ink/45"}>
+                {zh ? "最新成交" : "Trades"}
+              </button>
             </div>
+            {bookTab === "tape" ? (
+              <div className="book-scroll max-h-[28rem] overflow-auto">
+                {hist.length ? (
+                  hist.map((row) => (
+                    <p key={row.t} className="grid grid-cols-[1fr_auto] px-2 py-[3px] font-mono text-[12px]">
+                      <span className="text-ink/80">{row.text}</span>
+                      <span className="text-ink/45">
+                        {new Date(row.t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                      </span>
+                    </p>
+                  ))
+                ) : (
+                  <p className="px-2 py-3 text-center text-[11px] text-ink/45">{zh ? "还没有成交。" : "No trades yet."}</p>
+                )}
+              </div>
+            ) : (
             <CoinBook
               zh={zh}
               quotes={snap?.quotes ?? []}
-              mark={markN}
+              mark={quoted > 0 ? quoted : markN}
               account={account}
               onPrice={(px) => {
                 setStyle("limit");
@@ -648,6 +670,7 @@ export function BemCoinDesk({
                 setPrice(pxText(band));
               }}
             />
+            )}
           </div>
 
           <div className="ph-ticket perp-ticket order-2 flex min-w-0 flex-col gap-3 self-stretch border-t border-gold p-3 xl:sticky xl:top-14 xl:order-3 xl:max-h-[calc(100dvh-4.5rem)] xl:self-start xl:overflow-y-auto xl:overscroll-contain xl:border-t-0 xl:border-l">
@@ -957,6 +980,7 @@ function CoinBook({
   onPrice: (px: number) => void;
 }) {
   const [tick, setTick] = useState(0);
+  const [showFar, setShowFar] = useState(false);
   const drawn = quotes.map((quote) => {
     const px = pxNum(quote.price);
     const margin = bemNum(quote.margin);
@@ -965,6 +989,10 @@ function CoinBook({
   });
   const asks = drawn.filter((row) => !row.quote.long).sort((a, b) => b.px - a.px);
   const bids = drawn.filter((row) => row.quote.long).sort((a, b) => b.px - a.px);
+  const near = (px: number) => !(mark > 0) || !(px > 0) || Math.abs(px - mark) / mark <= 0.08;
+  const nearAsks = asks.filter((row) => near(row.px));
+  const nearBids = bids.filter((row) => near(row.px));
+  const far = [...asks, ...bids].filter((row) => !near(row.px));
   const group = (list: typeof drawn) => {
     if (!tick) return list;
     const buckets = new Map<number, (typeof drawn)[number]>();
@@ -979,27 +1007,13 @@ function CoinBook({
     }
     return [...buckets.values()];
   };
-  const askRows = group(asks);
-  const bidRows = group(bids);
-  const bestAsk = asks.at(-1)?.px ?? 0;
-  const bestBid = bids.at(0)?.px ?? 0;
+  const askRows = group(showFar ? asks : nearAsks);
+  const bidRows = group(showFar ? bids : nearBids);
+  const bestAsk = (showFar ? asks : nearAsks).at(-1)?.px ?? 0;
+  const bestBid = (showFar ? bids : nearBids).at(0)?.px ?? 0;
   const mid = bestBid > 0 && bestAsk > 0 ? (bestBid + bestAsk) / 2 : mark;
-  const step = mid >= 100 ? 0.1 : mid >= 1 ? 0.001 : 0.0001;
-  const fill = (rows: typeof askRows, side: "ask" | "bid") => {
-    const kept = side === "ask" ? rows.slice(-8) : rows.slice(0, 8);
-    const need = 8 - kept.length;
-    if (need <= 0 || !(mid > 0)) return kept;
-    const edge = side === "ask" ? (kept[0]?.px ?? mid) : (kept.at(-1)?.px ?? mid);
-    const extra = [];
-    for (let i = 1; extra.length < need; i += 1) {
-      const px = side === "ask" ? edge + step * i : edge - step * i;
-      if (!(px > 0)) break;
-      extra.push({ quote: null, px, margin: 0, size: 0, ghost: true as const });
-    }
-    return side === "ask" ? [...extra.sort((a, b) => b.px - a.px), ...kept].slice(-8) : [...kept, ...extra].slice(0, 8);
-  };
-  const showAsks = fill(askRows, "ask");
-  const showBids = fill(bidRows, "bid");
+  const showAsks = askRows.slice(-12);
+  const showBids = bidRows.slice(0, 12);
   const depthOf = Math.max(...[...showAsks, ...showBids].map((row) => row.margin), 1);
   const line = (row: (typeof showAsks)[number], ask: boolean) => {
     const mine = Boolean(row.quote && account && row.quote.user.toLowerCase() === account.toLowerCase());
@@ -1045,9 +1059,17 @@ function CoinBook({
         {showAsks.map((row) => line(row, true))}
         <button type="button" className="book-row flex w-full items-center justify-between border-y border-gold/30 px-2 font-mono text-sm" onClick={() => mid > 0 && onPrice(mid)}>
           <span className={spread > 0.05 ? "text-sell" : "text-up"}>{pxText(mid)}</span>
-          <span className="text-[11px] text-ink/40">{spread > 0 ? `${spread.toFixed(3)}%` : zh ? "标记" : "Mark"}</span>
+          <span className="text-[11px] text-ink/40">{spread > 0 ? `${spread.toFixed(3)}%` : zh ? "现价" : "Price"}</span>
         </button>
+        {showAsks.length === 0 && showBids.length === 0 ? (
+          <p className="px-2 py-2 text-center text-[11px] text-ink/45">{zh ? "这个价没有挂单" : "No orders at this price"}</p>
+        ) : null}
         {showBids.map((row) => line(row, false))}
+        {far.length > 0 ? (
+          <button type="button" className="px-2 py-1 text-left text-[11px] text-ink/45" onClick={() => setShowFar((on) => !on)}>
+            {showFar ? (zh ? "收起远离现价的挂单" : "Hide orders away from the price") : zh ? `还有 ${far.length} 笔挂单离现价较远` : `${far.length} orders sit away from this price`}
+          </button>
+        ) : null}
       </div>
     </div>
   );
